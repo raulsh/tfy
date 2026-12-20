@@ -343,6 +343,24 @@ func (g *Git) FastForward(ctx context.Context, dir, target string) error {
 	return err
 }
 
+// ErrConflict means a merge stopped on conflicts and was aborted.
+var ErrConflict = errors.New("the merge conflicts")
+
+// Merge merges ref into HEAD as one unsigned commit with message. A merge
+// that conflicts is aborted, leaving the checkout as it was, and returns
+// ErrConflict.
+func (g *Git) Merge(ctx context.Context, dir, ref, message string) error {
+	_, err := g.run(ctx, dir, "-c", "commit.gpgsign=false", "merge", "--quiet", "--no-verify", "-m", message, ref)
+	if err == nil {
+		return nil
+	}
+	if gd, gerr := g.gitDir(ctx, dir); gerr == nil && fileExists(filepath.Join(gd, "MERGE_HEAD")) {
+		_, _ = g.run(ctx, dir, "merge", "--abort")
+		return fmt.Errorf("%w: %w", ErrConflict, err)
+	}
+	return err
+}
+
 // TreeEntry is a file in a commit's tree.
 type TreeEntry struct {
 	Mode string

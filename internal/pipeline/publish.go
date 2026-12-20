@@ -3,12 +3,14 @@ package pipeline
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
 	"strings"
 
 	"github.com/raulsh/tfy/internal/domain"
+	"github.com/raulsh/tfy/internal/git"
 	"github.com/raulsh/tfy/internal/store"
 	"github.com/raulsh/tfy/internal/store/db"
 )
@@ -59,11 +61,12 @@ func (p *Pipeline) publish(ctx context.Context, job db.Job, u db.Unit) error {
 			p.activity(ctx, u.ID, "system", "publish", ur.FullName+": no changes to publish", nil)
 			continue
 		}
-		head, err := p.Git.RevParse(ctx, ur.CheckoutPath, "HEAD")
-		if err != nil {
+		if err := p.push(ctx, u, ur); err != nil {
 			return err
 		}
-		if err := p.push(ctx, ur); err != nil {
+		// After push: it may have merged in commits from GitHub.
+		head, err := p.Git.RevParse(ctx, ur.CheckoutPath, "HEAD")
+		if err != nil {
 			return err
 		}
 		if err := p.Store.Q.SetUnitRepoPublish(ctx, db.SetUnitRepoPublishParams{
@@ -160,17 +163,48 @@ func (p *Pipeline) activeTargets(ctx context.Context, u db.Unit) ([]db.ListUnitR
 	return open, false, nil
 }
 
+// catchUp brings commits pushed to branch on GitHub, by people or by an
+// earlier round, into the checkout: pushes are never forced, so leaving them
+// out gets the next push rejected. It fast-forwards when the checkout has
+// nothing of its own and merges otherwise. clonePath must be freshly synced.
+// It returns how many commits it brought in; a merge that conflicts is
+// aborted and returns git.ErrConflict.
+func (p *Pipeline) catchUp(ctx context.Context, u db.Unit, dir, clonePath, branch string) (int, error) {
+	ref := "refs/remotes/pr/" + branch
+	if err := p.Git.FetchInto(ctx, dir, clonePath, "refs/heads/"+branch, ref); err != nil {
+		return 0, nil // not on GitHub: never pushed, or deleted after a merge
+	}
+	missing, err := p.Git.Ahead(ctx, dir, "HEAD", ref)
+	if err != nil || missing == 0 {
+		return 0, err
+	}
+	if ok, _ := p.Git.IsAncestor(ctx, dir, "HEAD", ref); ok {
+		return missing, p.Git.FastForward(ctx, dir, ref)
+	}
+	return missing, p.Git.Merge(ctx, dir, ref, fmt.Sprintf("chore: merge commits pushed to the %s branch on GitHub", domain.Label(u.Seq)))
+}
+
 // push publishes the checkout's HEAD with the user's credentials: through
 // gh's credential helper for HTTPS remotes, the user's SSH setup otherwise.
-func (p *Pipeline) push(ctx context.Context, ur db.ListUnitReposRow) error {
+// Commits pushed to the branch on GitHub since the last round are merged in
+// first.
+func (p *Pipeline) push(ctx context.Context, u db.Unit, ur db.ListUnitReposRow) error {
 	repo, err := p.Store.Q.GetRepo(ctx, ur.RepoID)
 	if err != nil {
 		return err
 	}
-	if repo.CloneUrl == "" {
-		if repo, err = p.syncManagedClone(ctx, repo); err != nil {
-			return err
-		}
+	if repo, err = p.syncManagedClone(ctx, repo); err != nil {
+		return err
+	}
+	n, err := p.catchUp(ctx, u, ur.CheckoutPath, repo.ClonePath, ur.Branch)
+	if errors.Is(err, git.ErrConflict) {
+		return fmt.Errorf("%s: %s on GitHub has %d commit(s) this round does not, and merging them conflicts: merge refs/remotes/pr/%s in %s, then retry", repo.FullName, ur.Branch, n, ur.Branch, ur.CheckoutPath)
+	}
+	if err != nil {
+		return fmt.Errorf("bring in the commits pushed to %s on GitHub: %w", ur.Branch, err)
+	}
+	if n > 0 {
+		p.activity(ctx, u.ID, "system", "publish", fmt.Sprintf("%s: merged %d commit(s) pushed to the branch on GitHub", repo.FullName, n), nil)
 	}
 	if err := p.Git.PushBranchWith(ctx, ur.CheckoutPath, repo.CloneUrl, ur.Branch, p.credentialArgs(repo.CloneUrl)); err != nil {
 		return fmt.Errorf("push %s to %s: %w", ur.Branch, repo.FullName, err)
