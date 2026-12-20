@@ -3,11 +3,13 @@ package pipeline
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/raulsh/tfy/internal/domain"
+	"github.com/raulsh/tfy/internal/git"
 	"github.com/raulsh/tfy/internal/prompts"
 	"github.com/raulsh/tfy/internal/store"
 	"github.com/raulsh/tfy/internal/store/db"
@@ -245,9 +247,17 @@ func (p *Pipeline) develop(ctx context.Context, job db.Job, u db.Unit) error {
 	if err != nil {
 		return err
 	}
+	var unmerged []string
 	for _, ur := range targets {
 		if err := p.prepareBranch(ctx, u, ur, branch); err != nil {
 			return err
+		}
+		conflict, err := p.catchUpBeforeRun(ctx, u, ur, branch)
+		if err != nil {
+			return err
+		}
+		if conflict {
+			unmerged = append(unmerged, dirOf(ur))
 		}
 	}
 	// The other checkouts serve as dependencies: bring their default
@@ -282,6 +292,7 @@ func (p *Pipeline) develop(ctx context.Context, job db.Job, u db.Unit) error {
 	} else if existingBranch && payload.Findings == "" {
 		req.Prompt += "\nThis branch already exists from an earlier attempt, so it may hold previous work. Check `git -C <dir> log base/<branch>..HEAD` and `git -C <dir> status` first, and update it to match the current docs/spec.md.\n"
 	}
+	req.Prompt += unmergedNote(unmerged, branch)
 	if req.System, err = systemPrompt(urs); err != nil {
 		return err
 	}
@@ -337,6 +348,15 @@ func (p *Pipeline) unitBranch(ctx context.Context, u db.Unit, targets []db.ListU
 	return domain.BranchName(domain.ParseProjectSettings(project.Settings).BranchTemplate, u.Seq, u.Kind, u.Title), nil
 }
 
+// unmergedNote tells a run which checkouts must still merge the commits
+// pushed to the branch on GitHub, which catchUpBeforeRun could not.
+func unmergedNote(dirs []string, branch string) string {
+	if len(dirs) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("\nThe branch on GitHub has commits these checkouts do not, and merging them conflicts: %s. Merge them first with `git -C <dir> merge pr/%s` and resolve the conflicts, keeping their intent, so the push includes them.\n", strings.Join(dirs, ", "), branch)
+}
+
 // prepareBranch refreshes base/<default> from the managed clone and checks
 // out the unit's branch, creating it at the current commit the first time.
 func (p *Pipeline) prepareBranch(ctx context.Context, u db.Unit, ur db.ListUnitReposRow, branch string) error {
@@ -357,4 +377,31 @@ func (p *Pipeline) prepareBranch(ctx context.Context, u db.Unit, ur db.ListUnitR
 		return fmt.Errorf("check out %s in %s: %w", branch, repo.FullName, err)
 	}
 	return p.Store.Q.SetUnitRepoBranch(ctx, db.SetUnitRepoBranchParams{Branch: branch, Now: store.Now(), UnitID: u.ID, RepoID: ur.RepoID})
+}
+
+// catchUpBeforeRun brings commits pushed to the branch on GitHub into a
+// prepared checkout, so the round builds on them. conflict reports that they
+// are left at pr/<branch> for the run to merge. A checkout with work in
+// progress (a retried run) is left alone: publish catches up before it
+// pushes.
+func (p *Pipeline) catchUpBeforeRun(ctx context.Context, u db.Unit, ur db.ListUnitReposRow, branch string) (conflict bool, err error) {
+	if dirty, err := p.Git.Dirty(ctx, ur.CheckoutPath); err != nil || dirty {
+		return false, err
+	}
+	repo, err := p.Store.Q.GetRepo(ctx, ur.RepoID)
+	if err != nil {
+		return false, err
+	}
+	n, err := p.catchUp(ctx, u, ur.CheckoutPath, repo.ClonePath, branch)
+	if errors.Is(err, git.ErrConflict) {
+		p.activity(ctx, u.ID, "system", "publish", fmt.Sprintf("%s: %d commit(s) pushed to the branch on GitHub conflict with the checkout; the run merges them", repo.FullName, n), nil)
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("bring in the commits pushed to %s in %s: %w", branch, repo.FullName, err)
+	}
+	if n > 0 {
+		p.activity(ctx, u.ID, "system", "publish", fmt.Sprintf("%s: brought in %d commit(s) pushed to the branch on GitHub", repo.FullName, n), nil)
+	}
+	return false, nil
 }

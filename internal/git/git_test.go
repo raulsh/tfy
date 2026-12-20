@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -227,5 +228,45 @@ func TestDirtyDetectsNoCommitMergeWithCleanTree(t *testing.T) {
 	dirty, err := g.Dirty(ctx, dir)
 	if err != nil || !dirty {
 		t.Fatalf("Dirty = %v, %v; want true, nil while MERGE_HEAD exists", dirty, err)
+	}
+}
+
+func TestMergeCommitsOrAbortsOnConflict(t *testing.T) {
+	ctx := context.Background()
+	g := &Git{}
+	dir := initTestRepo(t)
+
+	// Diverged without overlap: one merge commit.
+	runGit(t, dir, "switch", "-q", "-c", "theirs")
+	writeTestFile(t, filepath.Join(dir, "theirs.txt"), "theirs\n")
+	runGit(t, dir, "add", "theirs.txt")
+	runGit(t, dir, "commit", "-q", "-m", "theirs")
+	runGit(t, dir, "switch", "-q", "main")
+	writeTestFile(t, filepath.Join(dir, "ours.txt"), "ours\n")
+	runGit(t, dir, "add", "ours.txt")
+	runGit(t, dir, "commit", "-q", "-m", "ours")
+	if err := g.Merge(ctx, dir, "theirs", "chore: merge theirs"); err != nil {
+		t.Fatalf("clean merge: %v", err)
+	}
+	if msg := runGit(t, dir, "log", "-1", "--format=%s"); msg != "chore: merge theirs" {
+		t.Fatalf("merge commit message = %q", msg)
+	}
+	if ok, _ := g.IsAncestor(ctx, dir, "theirs", "HEAD"); !ok {
+		t.Fatal("the merged branch must be in HEAD")
+	}
+
+	// Overlapping: aborted, nothing left behind.
+	startConflictingMerge(t, dir, "conflicting")
+	runGit(t, dir, "merge", "--abort")
+	head := runGit(t, dir, "rev-parse", "HEAD")
+	err := g.Merge(ctx, dir, "main", "chore: merge main")
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("conflicting merge = %v, want ErrConflict", err)
+	}
+	if got := runGit(t, dir, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("HEAD moved to %s", got)
+	}
+	if dirty, err := g.Dirty(ctx, dir); err != nil || dirty {
+		t.Fatalf("the aborted merge must leave a clean checkout (dirty=%v, %v)", dirty, err)
 	}
 }
