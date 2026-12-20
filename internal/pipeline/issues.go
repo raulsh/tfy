@@ -572,7 +572,7 @@ func (p *Pipeline) issueCheck(ctx context.Context, job db.Job) error {
 		state, msg = SuggestionReady, "suggested an update to "+issueRef(row)
 	}
 	p.saveSuggestion(ctx, u, row, s, state)
-	p.activity(ctx, u.ID, "claude", "issue", msg, map[string]string{"run_id": run.ID})
+	p.activity(ctx, u.ID, run.Engine, "issue", msg, map[string]string{"run_id": run.ID})
 	return nil
 }
 

@@ -175,7 +175,7 @@ func writeDoc(u db.Unit, kind, content string) error {
 }
 
 // snapshotDoc stores the workspace file as a new version when it changed.
-func (p *Pipeline) snapshotDoc(ctx context.Context, u db.Unit, kind, meta, runID string) (db.Document, error) {
+func (p *Pipeline) snapshotDoc(ctx context.Context, u db.Unit, kind, meta string, run db.Run) (db.Document, error) {
 	content, err := readDoc(u, kind)
 	if errors.Is(err, fs.ErrNotExist) {
 		return db.Document{}, fmt.Errorf("the run finished without writing %s", docFiles[kind])
@@ -186,7 +186,7 @@ func (p *Pipeline) snapshotDoc(ctx context.Context, u db.Unit, kind, meta, runID
 	if strings.TrimSpace(content) == "" {
 		return db.Document{}, fmt.Errorf("the run left %s empty", docFiles[kind])
 	}
-	return p.saveDoc(ctx, u, kind, content, meta, "claude", runID)
+	return p.saveDoc(ctx, u, kind, content, meta, run.Engine, run.ID)
 }
 
 func (p *Pipeline) saveDoc(ctx context.Context, u db.Unit, kind, content, meta, author, runID string) (db.Document, error) {
@@ -212,7 +212,7 @@ func (p *Pipeline) saveDoc(ctx context.Context, u db.Unit, kind, content, meta, 
 // edit, which the next run must preserve.
 func (p *Pipeline) editedByUser(ctx context.Context, u db.Unit, kind string) bool {
 	latest, err := p.Store.Q.LatestDocument(ctx, db.LatestDocumentParams{UnitID: u.ID, Kind: kind})
-	return err == nil && latest.Author != "claude"
+	return err == nil && latest.RunID == ""
 }
 
 // workspacePath is where a new unit's workspace lives.

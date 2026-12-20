@@ -14,7 +14,7 @@ interface Criterion {
 }
 
 // A unit document: rendered, editable by a person, with its version history.
-// Claude's runs and people's edits both add versions.
+// The agent's runs and people's edits both add versions.
 export function DocumentPanel({ unit, kind }: { unit: UnitDetail; kind: "requirement" | "spec" }) {
 	const [version, setVersion] = useState<number | undefined>();
 	const { data, isLoading, error } = useDocument(unit.id, kind, version);
@@ -34,7 +34,7 @@ export function DocumentPanel({ unit, kind }: { unit: UnitDetail; kind: "require
 		const drafting = unit.busy && (kind === "requirement" ? unit.state === "defining" : unit.state === "planning");
 		return (
 			<Card>
-				<EmptyState icon={<FileText size={28} />} title={drafting ? "Claude is drafting it" : "No document yet"}>
+				<EmptyState icon={<FileText size={28} />} title={drafting ? "The agent is drafting it" : "No document yet"}>
 					{drafting
 						? "Follow the run live from the Runs tab."
 						: kind === "spec"
@@ -68,7 +68,7 @@ export function DocumentPanel({ unit, kind }: { unit: UnitDetail; kind: "require
 							popupMatchSelectWidth={false}
 							options={data.versions.map((v) => ({
 								value: v.version,
-								label: `v${v.version} · ${v.author === "claude" ? "Claude" : v.author} · ${timeAgo(v.created_at)}`,
+								label: `v${v.version} · ${v.author === "claude" ? "Claude" : v.author === "codex" ? "Codex" : v.author} · ${timeAgo(v.created_at)}`,
 							}))}
 						/>
 						{!isLatest && <span className="faint">viewing an older version</span>}

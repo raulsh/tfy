@@ -65,7 +65,7 @@ function resultText(b: ContentBlock): string {
 	return "";
 }
 
-function buildRows(events: RunEvent[], resumedFrom?: string): Row[] {
+function buildRows(events: RunEvent[], engine: string, resumedFrom?: string): Row[] {
 	const rows: Row[] = [];
 	const byToolUse = new Map<string, Row>();
 	// Sub-agents: the Agent call's row by task, and each call's depth.
@@ -105,15 +105,42 @@ function buildRows(events: RunEvent[], resumedFrom?: string): Row[] {
 						row.end = undefined; // until the sub-agent ends, not its launch
 						row.payload = { ...(row.payload as object), task: p };
 					}
+				} else if (engine === "codex" && ev.subtype === "task_progress" && p.last_tool_name && parent) {
+					rows.push({
+						key: String(ev.seq),
+						start: at,
+						icon: <Terminal size={13} />,
+						label: String(p.last_tool_name),
+						detail: "",
+						color: toolColors[String(p.last_tool_name)] ?? "#B9C3D0",
+						payload: p,
+						parent,
+						depth,
+					});
 				} else if (
 					(ev.subtype === "task_updated" || ev.subtype === "task_notification") &&
 					byTask.has(String(p.task_id))
 				) {
 					const row = byTask.get(String(p.task_id)) as Row;
 					const s = String((p.patch as { status?: string } | undefined)?.status ?? p.status ?? "");
+					if (engine === "codex" && s === "running") row.end = undefined;
 					if (s && s !== "running" && s !== "pending") {
 						row.end ??= at;
 						if (s === "failed" || s === "killed") row.error = true;
+						if (engine === "codex" && parent && p.summary) {
+							rows.push({
+								key: String(ev.seq),
+								start: at,
+								icon: <Bot size={13} />,
+								label: row.error ? "Sub-agent failed" : "Reported back",
+								detail: String(p.summary),
+								color: row.error ? statusColors.error : toolColors.Agent,
+								payload: p,
+								text: true,
+								parent,
+								depth,
+							});
+						}
 					}
 				} else if (ev.subtype === "init") {
 					started = true;
@@ -122,7 +149,7 @@ function buildRows(events: RunEvent[], resumedFrom?: string): Row[] {
 						start: at,
 						icon: <Play size={13} />,
 						label: resumedFrom ? "Session resumed" : "Session started",
-						detail: `${resumedFrom ? `from ${shortId(resumedFrom)} · ` : ""}${p.model ?? ""} · ${p.permissionMode ?? ""} mode · ${(p.tools as string[] | undefined)?.length ?? 0} tools`,
+						detail: `${resumedFrom ? `from ${shortId(resumedFrom)} · ` : ""}${p.model || "default"} · ${p.permissionMode ?? ""} mode${engine === "codex" ? "" : ` · ${(p.tools as string[] | undefined)?.length ?? 0} tools`}`,
 						color: statusColors.info,
 						payload: p,
 					});
@@ -143,6 +170,8 @@ function buildRows(events: RunEvent[], resumedFrom?: string): Row[] {
 						start: at,
 						icon: <ShieldAlert size={13} />,
 						label: `Denied ${p.tool_name ?? ""}`,
+						parent,
+						depth,
 						detail: String(p.message ?? ""),
 						color: statusColors.amber,
 						payload: p,
@@ -169,7 +198,7 @@ function buildRows(events: RunEvent[], resumedFrom?: string): Row[] {
 							key: `${ev.seq}.${i}`,
 							start: at,
 							icon: <Bot size={13} />,
-							label: agent ? agentName(agent) : "Claude",
+							label: agent ? agentName(agent) : engine === "codex" ? "Codex" : "Claude",
 							detail: b.text.trim(),
 							color: "var(--tf-text3)",
 							payload: b,
@@ -232,7 +261,7 @@ function buildRows(events: RunEvent[], resumedFrom?: string): Row[] {
 					start: at,
 					icon: p.is_error ? <CircleAlert size={13} /> : <Flag size={13} />,
 					label: p.is_error ? `Finished with ${p.subtype}` : "Finished",
-					detail: `${p.num_turns ?? 0} turns · $${Number(p.total_cost_usd ?? 0).toFixed(4)}${typeof p.result === "string" && p.result ? ` · ${p.result}` : ""}`,
+					detail: `${p.num_turns ?? 0} turns${engine === "codex" ? "" : ` · $${Number(p.total_cost_usd ?? 0).toFixed(4)}`}${typeof p.result === "string" && p.result ? ` · ${p.result}` : ""}`,
 					color: p.is_error ? statusColors.error : statusColors.ok,
 					error: Boolean(p.is_error),
 					payload: p,
@@ -286,15 +315,17 @@ function nest(rows: Row[]): Row[] {
 
 // The run as a trace: time offset, what happened, and a waterfall bar.
 export function EventTimeline({
+	engine,
 	events,
 	live,
 	resumedFrom,
 }: {
 	events: RunEvent[];
+	engine: string;
 	live: boolean;
 	resumedFrom?: string;
 }) {
-	const rows = useMemo(() => buildRows(events, resumedFrom), [events, resumedFrom]);
+	const rows = useMemo(() => buildRows(events, engine, resumedFrom), [events, engine, resumedFrom]);
 	const [open, setOpen] = useState<Record<string, boolean>>({});
 	const [now, setNow] = useState(Date.now());
 	const bottom = useRef<HTMLDivElement>(null);

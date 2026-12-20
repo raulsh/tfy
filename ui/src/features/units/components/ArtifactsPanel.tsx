@@ -47,7 +47,7 @@ function revisable(unit: UnitDetail): "spec" | "requirement" | undefined {
 
 // The files the define and plan runs made for people to look at, such as
 // mockups: each shown as itself, with its versions, and open to feedback
-// that Claude's next revision takes up.
+// that the agent's next revision takes up.
 export function ArtifactsPanel({ unit }: { unit: UnitDetail }) {
 	const [params, setParams] = useSearchParams();
 	const selected = unit.artifacts.find((a) => a.path === params.get("artifact")) ?? unit.artifacts[0];
@@ -56,8 +56,8 @@ export function ArtifactsPanel({ unit }: { unit: UnitDetail }) {
 		return (
 			<Card>
 				<EmptyState icon={<Shapes size={28} />} title="No artifacts">
-					When the plan needs something to look at, such as a mockup or a diagram, Claude adds it here. Ask for one when
-					you revise the spec.
+					When the plan needs something to look at, such as a mockup or a diagram, the agent adds it here. Ask for one
+					when you revise the spec.
 				</EmptyState>
 			</Card>
 		);
@@ -150,7 +150,7 @@ function ArtifactViewer({ unit, artifact }: { unit: UnitDetail; artifact: Artifa
 				options={(versions ?? [artifact]).map((v) => ({
 					value: v.version,
 					disabled: v.removed,
-					label: `v${v.version} · ${v.removed ? "removed" : v.author === "claude" ? "Claude" : v.author} · ${timeAgo(v.created_at)}`,
+					label: `v${v.version} · ${v.removed ? "removed" : v.author === "claude" ? "Claude" : v.author === "codex" ? "Codex" : v.author} · ${timeAgo(v.created_at)}`,
 				}))}
 			/>
 			{!isLatest && <span className="faint">viewing an older version</span>}
@@ -159,7 +159,7 @@ function ArtifactViewer({ unit, artifact }: { unit: UnitDetail; artifact: Artifa
 	const buttons = (
 		<Space size={6}>
 			{revise && (
-				<Tooltip title={`Claude revises the ${revise} and this artifact with your feedback`}>
+				<Tooltip title={`The agent revises the ${revise} and this artifact with your feedback`}>
 					<Button size="small" icon={<MessageSquarePlus size={13} />} onClick={() => setAsking(true)}>
 						Request changes
 					</Button>
@@ -191,7 +191,7 @@ function ArtifactViewer({ unit, artifact }: { unit: UnitDetail; artifact: Artifa
 		<>
 			{unit.busy && (unit.state === "planning" || unit.state === "defining") && (
 				<div className="muted" style={{ marginBottom: 10 }}>
-					<Spin size="small" /> Claude is revising; a changed artifact shows up here as a new version.
+					<Spin size="small" /> The agent is revising this artifact. Changes appear here as a new version.
 				</div>
 			)}
 			{maximized ? (
@@ -322,7 +322,7 @@ function RequestArtifactChanges({
 						onSuccess: () => {
 							onClose();
 							setFeedback("");
-							message.success("Claude is revising it");
+							message.success("The agent is revising it");
 						},
 						onError: (e) => message.error(e.message),
 					},
@@ -330,8 +330,8 @@ function RequestArtifactChanges({
 			}
 		>
 			<p className="muted" style={{ marginTop: 0 }}>
-				Claude resumes its session with your feedback, changes this artifact and the {doc} where it refers to it, and
-				the changed artifact becomes a new version.
+				The agent continues with your feedback, changes this artifact and the {doc} where it refers to it, and the
+				changed artifact becomes a new version.
 			</p>
 			<Input.TextArea
 				autoFocus

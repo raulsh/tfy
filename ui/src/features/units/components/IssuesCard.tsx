@@ -40,7 +40,7 @@ export function IssuesCard({ unit }: { unit: UnitDetail }) {
 		<Card title={`GitHub issues${unit.issues.length ? ` (${unit.issues.length})` : ""}`} padded={false}>
 			{unit.issues.length === 0 && (
 				<div className="muted" style={{ padding: "10px 16px" }}>
-					Link an issue and Claude reads it while it defines and plans the work; the pull requests reference it, and
+					Link an issue and the agent reads it while it defines and plans the work; the pull requests reference it, and
 					merging them closes it.
 				</div>
 			)}
@@ -140,7 +140,7 @@ function IssueRow({ unit, issue, divider }: { unit: UnitDetail; issue: LinkedIss
 						onClick={() => actions.refresh.mutate(issue.id, { onError: fail })}
 					/>
 				</Tooltip>
-				<Tooltip title="Claude compares the issue with what tfy gathered — Slack reports, the requirement, the spec, the pull requests — and suggests a comment or a clearer description. Nothing is posted until you do.">
+				<Tooltip title="The agent compares the issue with what tfy gathered — Slack reports, the requirement, the spec, the pull requests — and suggests a comment or a clearer description. Nothing is posted until you do.">
 					<Button
 						size="small"
 						icon={<Sparkles size={13} />}

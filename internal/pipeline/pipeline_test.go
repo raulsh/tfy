@@ -33,8 +33,8 @@ import (
 // process pattern), so the whole pipeline runs without tokens or GitHub.
 func TestMain(m *testing.M) {
 	switch os.Getenv("FAKE_TOOL") {
-	case "claude":
-		os.Exit(fakeClaude())
+	case "claude", "codex":
+		os.Exit(fakeAgent())
 	case "gh":
 		os.Exit(fakeGH())
 	case "slk":
@@ -63,11 +63,16 @@ func gitDirs(root string) []string {
 	return out
 }
 
-func fakeClaude() int {
+func fakeAgent() int {
+	codex := os.Getenv("FAKE_TOOL") == "codex"
 	args := os.Args[1:]
 	// Enough of the CLI for `tfy doctor`, so the fakes can also back a
 	// demo server.
 	if len(args) > 0 && args[0] == "--version" {
+		if codex {
+			fmt.Println("codex-cli 0.178.0 (fake)")
+			return 0
+		}
 		fmt.Println("2.1.283 (Claude Code, fake)")
 		return 0
 	}
@@ -79,6 +84,21 @@ func fakeClaude() int {
 		return 0
 	}
 	schema := flagValue(args, "--json-schema")
+	if codex {
+		if len(args) > 1 && args[0] == "login" && args[1] == "status" {
+			return 0
+		}
+		if args[0] != "exec" || !slices.Contains(args, "--json") || !slices.Contains(args, "--ignore-user-config") || args[len(args)-1] != "-" {
+			return 1
+		}
+		if path := flagValue(args, "--output-schema"); path != "" {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return 1
+			}
+			schema = string(b)
+		}
+	}
 	sid := flagValue(args, "--session-id")
 	if sid == "" {
 		sid = uuid.NewString() // a resume with --fork-session gets a new id
@@ -89,12 +109,25 @@ func fakeClaude() int {
 		b, _ := json.Marshal(v)
 		fmt.Println(string(b))
 	}
-	emit(map[string]any{"type": "system", "subtype": "init", "session_id": sid, "cwd": cwd, "model": "fake",
-		"permissionMode": flagValue(args, "--permission-mode"), "tools": strings.Split(flagValue(args, "--tools"), ",")})
+	if codex {
+		emit(map[string]any{"type": "thread.started", "thread_id": sid})
+		emit(map[string]any{"type": "turn.started"})
+		emit(map[string]any{"type": "item.completed", "item": map[string]any{"id": "item_1", "type": "agent_message", "phase": "commentary", "text": "I checked the health endpoint."}})
+	} else {
+		emit(map[string]any{"type": "system", "subtype": "init", "session_id": sid, "cwd": cwd, "model": "fake",
+			"permissionMode": flagValue(args, "--permission-mode"), "tools": strings.Split(flagValue(args, "--tools"), ",")})
+	}
+
+	if codex && slices.Contains(args, "agents.enabled=true") {
+		delay, _ := time.ParseDuration(os.Getenv("FAKE_DELAY"))
+		if delay > 0 || controlLists("codex-agents", "on") {
+			fakeCodexAgents(emit, sid, filepath.Dir(flagValue(args, "--output-schema")), delay)
+		}
+	}
 
 	// With FAKE_DELAY set (the demo), act out a plausible session so the
 	// live views have something to show.
-	if d, err := time.ParseDuration(os.Getenv("FAKE_DELAY")); err == nil && d > 0 {
+	if d, err := time.ParseDuration(os.Getenv("FAKE_DELAY")); !codex && err == nil && d > 0 {
 		step := d / 3
 		say := func(text string) {
 			emit(map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": text}}}})
@@ -148,6 +181,12 @@ func fakeClaude() int {
 		// $FAKE_CONTROL/credits-required-<token> names a model the token's
 		// plan has no usage credits for: every run of it is refused.
 		token := os.Getenv("CLAUDE_CODE_OAUTH_TOKEN")
+		if codex {
+			if os.Getenv("CODEX_API_KEY") == "limited" {
+				emit(map[string]any{"type": "turn.failed", "error": map[string]string{"message": "You've hit your usage limit."}})
+				return 1
+			}
+		}
 		if b, err := os.ReadFile(filepath.Join(dir, "credits-required-"+token)); err == nil && strings.TrimSpace(string(b)) == flagValue(args, "--model") {
 			emit(map[string]any{"type": "rate_limit_event", "rate_limit_info": map[string]any{
 				"status": "rejected", "errorCode": "credits_required", "resetsAt": time.Now().Add(30 * 24 * time.Hour).Unix()}})
@@ -304,6 +343,14 @@ func fakeClaude() int {
 	resultText := "ok"
 	if out == nil && !strings.Contains(string(prompt), "Reply with the single word ok.") {
 		resultText = "## What's new\n\nThe status page now tells the truth when the database is down."
+	}
+	if codex {
+		if out != nil {
+			resultText = string(must(json.Marshal(out)))
+		}
+		emit(map[string]any{"type": "item.completed", "item": map[string]any{"id": "item_2", "type": "agent_message", "phase": "final_answer", "text": resultText}})
+		emit(map[string]any{"type": "turn.completed", "usage": map[string]int{"input_tokens": 50, "cached_input_tokens": 8, "output_tokens": 20}})
+		return 0
 	}
 	cost := 0.01
 	if flagValue(args, "--resume") != "" {
@@ -862,6 +909,7 @@ func newHarness(t *testing.T) *harness {
 	// Runs take their provider from the user's Claude Code settings: none
 	// here, unless a test writes some.
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("CODEX_HOME", t.TempDir())
 
 	// The "GitHub" side: a bare repository with one commit on main.
 	seed := filepath.Join(root, "seed")
@@ -871,6 +919,7 @@ func newHarness(t *testing.T) *harness {
 
 	paths := config.Paths{Root: filepath.Join(root, "home")}
 	cfg := config.Default()
+	cfg.CodexBin = wrapper(t, root, "codex")
 	cfg.ClaudeBin, cfg.GHBin, cfg.SlkBin = wrapper(t, root, "claude"), wrapper(t, root, "gh"), wrapper(t, root, "slk")
 	st, err := store.Open(context.Background(), paths.DB())
 	if err != nil {
@@ -888,8 +937,9 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	go q.Run(ctx)
+	stopped := make(chan struct{})
+	t.Cleanup(func() { cancel(); <-stopped })
+	go func() { defer close(stopped); q.Run(ctx) }()
 	// Work a test did not wait for (a retrospective after a unit is done)
 	// must finish before the temporary directories go.
 	t.Cleanup(func() {
@@ -920,9 +970,16 @@ func (h *harness) project() db.Project {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	if _, err := h.p.LinkRepo(ctx, pr.ID, "acme/app"); err != nil {
+	repo, err := h.p.LinkRepo(ctx, pr.ID, "acme/app")
+	if err != nil {
 		h.t.Fatal(err)
 	}
+	// LinkRepo clones asynchronously. Even short account-only tests must
+	// not remove their temporary directory while git is writing into it.
+	h.waitIdle("initial clone", func() bool {
+		current, err := h.st.Q.GetRepo(ctx, repo.ID)
+		return err == nil && current.ClonePath != ""
+	})
 	return pr
 }
 

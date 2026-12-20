@@ -1,5 +1,5 @@
 // Package pipeline moves units through the factory: it owns the stage
-// handlers, the Claude runs they start, and the git and GitHub work around
+// handlers, the agent runs they start, and the git and GitHub work around
 // them.
 package pipeline
 

@@ -202,7 +202,7 @@ func (p *Pipeline) review(ctx context.Context, job db.Job, u db.Unit) error {
 		}
 	}
 	metaJSON, _ := json.Marshal(meta)
-	doc, err := p.saveDoc(ctx, u, DocReview, renderReview(meta), string(metaJSON), "claude", run.ID)
+	doc, err := p.saveDoc(ctx, u, DocReview, renderReview(meta), string(metaJSON), run.Engine, run.ID)
 	if err != nil {
 		return err
 	}
@@ -210,12 +210,12 @@ func (p *Pipeline) review(ctx context.Context, job db.Job, u db.Unit) error {
 
 	if meta.Decision == "approve" {
 		if updating {
-			if u, err = p.transition(ctx, u, domain.StateMerging, "claude", fmt.Sprintf("review round %d approved the merge run's update", meta.Round)); err != nil {
+			if u, err = p.transition(ctx, u, domain.StateMerging, run.Engine, fmt.Sprintf("review round %d approved the merge run's update", meta.Round)); err != nil {
 				return err
 			}
 			return p.enqueue(ctx, JobMerge, u, mergePayload{Notes: []string{"The review approved your update of " + repoNames(targets) + ", and tfy pushed it."}})
 		}
-		_, err := p.transition(ctx, u, domain.StateAwaitingMerge, "claude", fmt.Sprintf("review round %d approved", meta.Round))
+		_, err := p.transition(ctx, u, domain.StateAwaitingMerge, run.Engine, fmt.Sprintf("review round %d approved", meta.Round))
 		return err
 	}
 	project, err := p.Store.Q.GetProject(ctx, u.ProjectID)
@@ -228,7 +228,7 @@ func (p *Pipeline) review(ctx context.Context, job db.Job, u db.Unit) error {
 			fmt.Sprintf("review round %d still requests changes after %d automatic rounds: iterate anyway, override, or revise the spec", meta.Round, settings.MaxReviewIterations))
 		return &stopError{fmt.Errorf("review blocked")}
 	}
-	return p.sendBack(ctx, u, findingsBrief(meta), "", "claude", fmt.Sprintf("review round %d requested changes", meta.Round))
+	return p.sendBack(ctx, u, findingsBrief(meta), "", run.Engine, fmt.Sprintf("review round %d requested changes", meta.Round))
 }
 
 // sendBack starts another development round to address findings or, while
@@ -383,7 +383,7 @@ func (p *Pipeline) personRequests(ctx context.Context, u db.Unit) []prompts.Requ
 	var out []prompts.Request
 	for i := len(versions) - 1; i >= 0; i-- {
 		v := versions[i]
-		if v.Author == "claude" || v.CreatedAt.Before(spec.CreatedAt) {
+		if v.RunID != "" || v.CreatedAt.Before(spec.CreatedAt) {
 			continue
 		}
 		doc, err := p.Store.Q.GetDocumentVersion(ctx, db.GetDocumentVersionParams{UnitID: u.ID, Kind: DocReview, Version: v.Version})

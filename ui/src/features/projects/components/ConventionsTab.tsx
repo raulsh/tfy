@@ -20,19 +20,18 @@ export function ConventionsTab({ project }: { project: Project }) {
 		setPropose({
 			project_id: project.id,
 			kind: "chore",
-			title: repo ? `Update the Claude conventions of ${repo}` : "Update the Claude conventions",
+			title: repo ? `Update the agent instructions of ${repo}` : "Update the agent instructions",
 			description:
-				"What should change in CLAUDE.md, .claude/rules, the hooks in .claude/settings.json, or the pull request template, and why:\n\n",
+				"What should change in AGENTS.md, CLAUDE.md, .claude/rules, the hooks in .claude/settings.json, or the pull request template, and why:\n\n",
 		});
 
 	return (
 		<>
 			<div style={{ display: "flex", gap: 12, alignItems: "flex-start", marginBottom: 16 }}>
 				<p className="muted" style={{ margin: 0, flex: 1 }}>
-					Every run loads each repository's conventions the way Claude Code does in the repository itself:{" "}
-					<Mono>CLAUDE.md</Mono> and <Mono>.claude/rules</Mono>, plus the hooks and attribution in{" "}
-					<Mono>.claude/settings.json</Mono> from the default branch. Keeping them in the repository means people using
-					Claude Code by hand follow them too.{" "}
+					Codex reads each checkout’s <Mono>AGENTS.md</Mono> and falls back to <Mono>CLAUDE.md</Mono>. Claude Code uses{" "}
+					<Mono>CLAUDE.md</Mono>, <Mono>.claude/rules</Mono> and the reviewed hooks and attribution in{" "}
+					<Mono>.claude/settings.json</Mono>.{" "}
 					{project.settings.learn_from_units
 						? "After each unit, a retrospective proposes changes to them as a new unit."
 						: "Retrospectives are off for this project (Pipeline tab)."}
@@ -151,8 +150,8 @@ function RepoConventionsCard({ rc, onPropose }: { rc: RepoConventions; onPropose
 				</div>
 			) : empty ? (
 				<div style={{ padding: 16 }} className="muted">
-					No conventions for Claude yet: runs follow only the project's. Propose a <Mono>CLAUDE.md</Mono> with the
-					commit and pull request rules, and it lands as a pull request you review.
+					Runs currently follow the project conventions. Propose a <Mono>CLAUDE.md</Mono> with the commit and pull
+					request rules, and it lands as a pull request you review.
 				</div>
 			) : (
 				<>

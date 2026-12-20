@@ -65,7 +65,7 @@ export function useSetRunSettings() {
 
 // The account names, by id.
 export function accountNames(accounts: Account[] | undefined): Record<string, string> {
-	return Object.fromEntries((accounts ?? []).map((a) => [a.id, a.name]));
+	return Object.fromEntries((accounts ?? []).map((a) => [a.id, `${a.cli} · ${a.name}`]));
 }
 
 export const kindLabels: Record<string, string> = {

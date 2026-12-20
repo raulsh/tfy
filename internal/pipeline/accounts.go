@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/raulsh/tfy/internal/claude"
+	"github.com/raulsh/tfy/internal/codex"
 	"github.com/raulsh/tfy/internal/config"
 	"github.com/raulsh/tfy/internal/domain"
 	"github.com/raulsh/tfy/internal/jobs"
@@ -107,7 +108,7 @@ func (p *Pipeline) GlobalRunSettings(ctx context.Context) domain.RunSettings {
 
 // SetGlobalRunSettings replaces the global run settings.
 func (p *Pipeline) SetGlobalRunSettings(ctx context.Context, s domain.RunSettings) (domain.RunSettings, error) {
-	s, err := p.checkRunSettings(ctx, s, nil)
+	s, err := p.checkRunSettings(ctx, s)
 	if err != nil {
 		return s, err
 	}
@@ -123,9 +124,8 @@ func (p *Pipeline) SetGlobalRunSettings(ctx context.Context, s domain.RunSetting
 
 // checkRunSettings normalizes run settings and checks them against the
 // accounts: each one exists, and each stage's account, model and effort are
-// ones its CLI can run. fallback is the account list the stages choose from
-// when the settings have none (the global one, for a project).
-func (p *Pipeline) checkRunSettings(ctx context.Context, s domain.RunSettings, fallback []string) (domain.RunSettings, error) {
+// ones its CLI can run. Parent layers are in order of precedence.
+func (p *Pipeline) checkRunSettings(ctx context.Context, s domain.RunSettings, parents ...domain.RunSettings) (domain.RunSettings, error) {
 	s, err := s.Normalize()
 	if err != nil {
 		return s, &InvalidError{Msg: err.Error()}
@@ -144,12 +144,20 @@ func (p *Pipeline) checkRunSettings(ctx context.Context, s domain.RunSettings, f
 		}
 	}
 	listed := s.Accounts
-	if len(listed) == 0 {
-		listed = fallback
+	for _, parent := range parents {
+		if len(listed) == 0 {
+			listed = parent.Accounts
+		}
 	}
 	for kind, o := range s.Stages {
-		if o.Account == "" {
-			continue
+		if o.Account == "" && len(listed) > 0 {
+			o.Account = listed[0]
+			for _, parent := range parents {
+				if id := parent.Stages[kind].Account; slices.Contains(listed, id) {
+					o.Account = id
+					break
+				}
+			}
 		}
 		a, ok := byID[o.Account]
 		switch {
@@ -338,13 +346,11 @@ func (p *Pipeline) assign(ctx context.Context, req runRequest) (domain.Assignmen
 // checkOverrides checks a unit's overrides against the accounts its project
 // may use.
 func (p *Pipeline) checkOverrides(ctx context.Context, projectID string, o domain.RunOverrides) error {
-	listed := p.GlobalRunSettings(ctx).Accounts
+	var project domain.RunSettings
 	if pr, err := p.Store.Q.GetProject(ctx, projectID); err == nil {
-		if own := domain.ParseProjectSettings(pr.Settings).Runs.Accounts; len(own) > 0 {
-			listed = own
-		}
+		project = domain.ParseProjectSettings(pr.Settings).Runs
 	}
-	_, err := p.checkRunSettings(ctx, domain.RunSettings{Accounts: listed, Stages: o}, nil)
+	_, err := p.checkRunSettings(ctx, domain.RunSettings{Stages: o}, project, p.GlobalRunSettings(ctx))
 	return err
 }
 
@@ -366,8 +372,7 @@ type AccountProbe struct {
 }
 
 // TestAccount reports how an account signs in, for free. With probe, it also
-// sends a one-word prompt with no tools on haiku, which costs a fraction of
-// a cent and proves the account answers.
+// sends a one-word prompt with no tools to check the account answers.
 func (p *Pipeline) TestAccount(ctx context.Context, id string, probe bool) (AccountTest, error) {
 	row, err := p.Store.Q.GetAccount(ctx, id)
 	if err != nil {
@@ -383,7 +388,11 @@ func (p *Pipeline) TestAccount(ctx context.Context, id string, probe bool) (Acco
 	}
 	env := claude.BuildEnv(claude.EnvOptions{Account: &a, Secret: secret})
 	var t AccountTest
-	if t.AuthStatus, err = p.Runner.AuthStatus(ctx, env); err != nil {
+	auth := p.Runner.AuthStatus
+	if a.CLI == domain.CLICodex {
+		auth = codex.Runner{Bin: p.Config.CodexBin, Paths: p.Paths, Account: a}.AuthStatus
+	}
+	if t.AuthStatus, err = auth(ctx, env); err != nil {
 		t.Error = err.Error()
 	}
 	if !probe {
@@ -398,7 +407,17 @@ func (p *Pipeline) TestAccount(ctx context.Context, id string, probe bool) (Acco
 		MaxBudgetUSD: 0.05, Timeout: 2 * time.Minute, Tools: []string{}, PermissionMode: claude.ModeDontAsk,
 		NoSessionPersistence: true,
 	}
-	out := p.Runner.Run(ctx, spec, claude.Callbacks{})
+	run := p.Runner.Run
+	if a.CLI == domain.CLICodex {
+		runDir, err := os.MkdirTemp(p.Paths.Root, "codex-probe-")
+		if err != nil {
+			return t, err
+		}
+		defer os.RemoveAll(runDir)
+		spec.Model, spec.Effort = "", ""
+		run = p.codexRunner(a, runRequest{Kind: "probe"}, runDir).Run
+	}
+	out := run(ctx, spec, claude.Callbacks{})
 	t.Probe = &AccountProbe{Status: string(out.Status), Reason: out.Reason}
 	if out.Init != nil {
 		t.Probe.Model = out.Init.Model

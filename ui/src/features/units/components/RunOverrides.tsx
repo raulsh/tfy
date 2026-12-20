@@ -1,7 +1,7 @@
 import { App, Button, Form, Modal, Switch } from "antd";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useState } from "react";
-import { runKinds as allRunKinds, StageTable } from "@/features/accounts/components/StageTable";
+import { runKinds as allRunKinds, StageTable, stageDefaults } from "@/features/accounts/components/StageTable";
 import { accountNames, useAccounts, useEngines, useRunSettings } from "@/features/accounts/hooks";
 import { useProject } from "@/features/projects/hooks";
 import { useConfig } from "@/shared/api/system";
@@ -26,16 +26,8 @@ function useStageDefaults(projectId?: string) {
 	const own = project?.settings.runs;
 	const listed = own?.accounts.length ? own.accounts : (global?.accounts ?? []);
 	const chosen = listed.flatMap((id) => (accounts ?? []).filter((a) => a.id === id));
-	const inherited = (kind: string): RunOverride => {
-		const p = own?.stages[kind] ?? {};
-		const g = global?.stages[kind] ?? {};
-		const account = [p.account, g.account].find((id) => id && listed.includes(id)) ?? chosen[0]?.id;
-		return {
-			account,
-			model: p.model || g.model || config?.stages[kind]?.model,
-			effort: p.effort || g.effort || config?.stages[kind]?.effort,
-		};
-	};
+	const inherited = (kind: string, selected?: string): RunOverride =>
+		stageDefaults(chosen, selected, config?.stages[kind], own?.stages[kind] ?? {}, global?.stages[kind] ?? {});
 	return { chosen, inherited };
 }
 
@@ -81,7 +73,7 @@ export function RunOverridesField({ projectId }: { projectId?: string }) {
 					</Form.Item>
 					<span>
 						<span style={{ fontWeight: 500 }}>Sub-agents</span>{" "}
-						<span className="faint">runs may hand parts of their work to Claude Code sub-agents, in parallel</span>
+						<span className="faint">Claude Code and Codex may delegate work to sub-agents in parallel</span>
 					</span>
 				</div>
 				<p className="muted" style={{ marginTop: 0, fontSize: 12.5 }}>

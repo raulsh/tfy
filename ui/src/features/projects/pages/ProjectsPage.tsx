@@ -154,7 +154,7 @@ function NewProjectModal({
 				<Form.Item
 					name="product_context"
 					label="Product context"
-					extra="Optional; editable later. Claude reads it when defining requirements."
+					extra="Optional and editable later. The agent reads it when defining requirements."
 				>
 					<Input.TextArea autoSize={{ minRows: 3 }} />
 				</Form.Item>

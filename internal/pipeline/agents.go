@@ -13,7 +13,7 @@ import (
 	"github.com/raulsh/tfy/internal/store/db"
 )
 
-// AgentBoard is what every Claude run going now is doing: its main agent and
+// AgentBoard is what every agent run going now is doing: its main agent and
 // the sub-agents it started. It lives in memory, like the runs themselves,
 // and goes to the UI on the global topic as it changes.
 type AgentBoard struct {
@@ -230,6 +230,22 @@ func (b *agentBoard) observe(runID string, e claude.Event, at time.Time) bool {
 			a := r.byTask[t.TaskID]
 			if a == nil {
 				return false
+			}
+			if t.TaskType == claude.TaskTypeAgent && t.Status == "running" {
+				a.Status, a.EndedAt, a.Report = AgentWorking, nil, ""
+				a.Activity, a.ActiveAt = t.Description, at
+			}
+			if t.Model != "" {
+				a.Model = t.Model
+			}
+			if t.SubagentType != "" {
+				a.Type = t.SubagentType
+			}
+			if e.Subtype == claude.SubTaskProgress && t.Description != "" {
+				a.Activity, a.ActiveAt = clip(strings.Join(strings.Fields(t.Description), " "), 200), at
+			}
+			if t.Summary != "" && a.Report == "" {
+				a.Report = clip(strings.TrimSpace(t.Summary), 600)
 			}
 			if u := t.Usage; u != nil {
 				a.ToolUses, a.Tokens = max(a.ToolUses, u.ToolUses), u.TotalTokens

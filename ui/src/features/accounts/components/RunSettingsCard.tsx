@@ -6,7 +6,7 @@ import { Card } from "@/shared/components/OverlayDrawer";
 import { usd } from "@/shared/lib/format";
 import { useAccounts, useEngines, useRunSettings, useSetRunSettings } from "../hooks";
 import { AccountOrder } from "./AccountOrder";
-import { runKinds, StageTable } from "./StageTable";
+import { runKinds, StageTable, stageDefaults } from "./StageTable";
 
 // The run settings of projects that have none: their accounts in order of
 // preference, and per stage an account, model and effort level. Budgets and
@@ -43,29 +43,26 @@ export function RunSettingsCard({ config }: { config?: ConfigView }) {
 				<Form.Item
 					name="accounts"
 					label="Accounts"
-					extra="Projects without their own list use these. The first runs every stage that names none; the others take over, in order, while it is at its usage limit."
+					extra="Projects without their own list use these. The first account is the default. At a usage limit, only accounts using the same CLI can take over."
 				>
 					<AccountOrder accounts={accounts} />
 				</Form.Item>
 				<Form.Item
 					name="stages"
 					label="Per stage"
-					extra="Empty fields use the first account, and the config file's model and effort."
+					extra="Choose a CLI and account for each stage. When the CLI changes, tfy passes recent context to a fresh session."
 				>
 					<StageTable
 						accounts={chosen}
 						engines={engines}
-						inherited={(kind) => ({
-							account: chosen[0]?.id,
-							model: config?.stages[kind]?.model,
-							effort: config?.stages[kind]?.effort,
-						})}
+						inherited={(kind, selected) => stageDefaults(chosen, selected, config?.stages[kind])}
 					/>
 				</Form.Item>
 			</Form>
 			{config && (
 				<div className="faint" style={{ fontSize: 12 }}>
-					Budgets and time limits, from <Mono faint>{config.config_file}</Mono> (restart tfy after editing it):{" "}
+					Claude budgets and time limits for both CLIs come from <Mono faint>{config.config_file}</Mono> (restart tfy
+					after editing it):{" "}
 					{runKinds
 						.map(([kind]) => `${kind} ${usd(config.stages[kind]?.budget_usd)} / ${config.stages[kind]?.timeout ?? "—"}`)
 						.join(" · ")}

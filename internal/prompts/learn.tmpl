@@ -2,7 +2,8 @@
 
 {{.Label}} ({{.Kind}}) is finished.{{if .Summary}} What was needed: {{trim .Summary}}{{end}}
 
-Your job is to find out whether the repositories' conventions for Claude should change so that the next unit goes better. Conventions live where Claude Code reads them:
+Your job is to find out whether the repositories' conventions for agents should change so that the next unit goes better. Check the conventions used by each CLI.
+- AGENTS.md contains instructions for Codex.
 
 - CLAUDE.md at the root of a repository (or .claude/CLAUDE.md): what every session in the repository must know. Keep it short: every line is read by every session.
 - .claude/rules/<topic>.md: guidance on one topic or one area of the code. Frontmatter `paths:` (globs relative to the repository) makes a rule load only when Claude works on matching files.
@@ -12,7 +13,7 @@ Your job is to find out whether the repositories' conventions for Claude should 
 The repositories are checked out in your working directory, at the end of the unit's work:
 {{range .Repos}}- {{.Dir}}/ is {{.FullName}}
 {{end}}
-Read their conventions first: CLAUDE.md, .claude/rules/, .claude/settings.json, .claude/hooks/ and .github/. docs/requirement.md and docs/spec.md are this unit's requirement and spec. You can read files and run read-only commands (ls, cat, rg, find); you cannot change anything.
+Read their conventions first: AGENTS.md, CLAUDE.md, .claude/rules/, .claude/settings.json, .claude/hooks/ and .github/. docs/requirement.md and docs/spec.md are this unit's requirement and spec. You can read files and run read-only commands (ls, cat, rg, find); you cannot change anything.
 
 ## What happened
 {{if .PRs}}

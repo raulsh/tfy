@@ -101,6 +101,21 @@ func orDefault(d, def time.Duration) time.Duration {
 // Run executes spec and blocks until the process has exited and its output is
 // consumed. It never returns nil.
 func (r *Runner) Run(ctx context.Context, spec *Spec, cb Callbacks) *Outcome {
+	return r.RunCommand(ctx, spec, cb, Command{Name: "claude", Args: spec.Args()})
+}
+
+// Command lets another CLI reuse the process lifecycle, cancellation,
+// timeouts and event monitor. A decoder error aborts the process group.
+type Command struct {
+	Name   string
+	Args   []string
+	Decode func([]byte) ([]Event, error)
+	// Poll drains auxiliary events while the CLI is silent (e.g. waiting
+	// on a Codex sub-agent). It runs serially with Decode.
+	Poll func() ([]Event, error)
+}
+
+func (r *Runner) RunCommand(ctx context.Context, spec *Spec, cb Callbacks, command Command) *Outcome {
 	out := &Outcome{StartedAt: time.Now()}
 	defer func() { out.EndedAt = time.Now() }()
 
@@ -116,7 +131,7 @@ func (r *Runner) Run(ctx context.Context, spec *Spec, cb Callbacks) *Outcome {
 	}
 	stderr := newTail(64 << 10)
 
-	cmd := exec.Command(r.bin(), spec.Args()...)
+	cmd := exec.Command(r.bin(), command.Args...)
 	cmd.Dir = spec.Cwd
 	cmd.Env = spec.Env
 	if cmd.Env == nil {
@@ -151,19 +166,25 @@ func (r *Runner) Run(ctx context.Context, spec *Spec, cb Callbacks) *Outcome {
 	if err := <-started; err != nil {
 		pr.Close()
 		pw.Close()
-		out.Status, out.Reason = StatusFailed, "start claude: "+err.Error()
+		out.Status, out.Reason = StatusFailed, "start "+command.Name+": "+err.Error()
 		return out
 	}
 	pw.Close() // the child holds its own copy
 	pgid := cmd.Process.Pid
 	out.PID = pgid
-	r.log().Debug("claude started", "pid", pgid, "cwd", spec.Cwd, "cmd", spec.String())
+	r.log().Debug("agent started", "pid", pgid, "cwd", spec.Cwd, "cli", command.Name)
 	if cb.OnStart != nil {
 		cb.OnStart(pgid)
 	}
 
-	events := make(chan Event, 64)
-	go readEvents(pr, events)
+	events := make(chan streamEvent, 64)
+	go readEvents(pr, events, command.Decode != nil)
+	var pollC <-chan time.Time
+	if command.Poll != nil {
+		ticker := time.NewTicker(250 * time.Millisecond)
+		defer ticker.Stop()
+		pollC = ticker.C
+	}
 
 	mon := newMonitor(spec)
 	var (
@@ -187,19 +208,17 @@ func (r *Runner) Run(ctx context.Context, spec *Spec, cb Callbacks) *Outcome {
 		timeoutC = t.C
 	}
 
-	for events != nil || !procExited {
-		select {
-		case ev, ok := <-events:
-			if !ok {
-				events = nil
-				continue
-			}
+	seq := 0
+	observe := func(batch []Event, err error) {
+		for _, ev := range batch {
+			seq++
+			ev.Seq = seq
 			if cb.OnEvent != nil {
 				cb.OnEvent(ev)
 			}
 			if why := mon.observe(ev); why != "" && abortWhy == "" {
 				abortWhy = why
-				r.log().Warn("aborting claude run", "pid", pgid, "reason", why)
+				r.log().Warn("aborting agent run", "pid", pgid, "reason", why)
 				stop()
 			}
 			// The grace runs while the session is idle, and not while its
@@ -208,6 +227,32 @@ func (r *Runner) Run(ctx context.Context, spec *Spec, cb Callbacks) *Outcome {
 				graceC = nil
 			} else if graceC == nil {
 				graceC = time.After(orDefault(r.PostResultGrace, 30*time.Second))
+			}
+		}
+		if err != nil && abortWhy == "" {
+			abortWhy = err.Error()
+			stop()
+		}
+	}
+	for events != nil || !procExited {
+		select {
+		case item, ok := <-events:
+			if !ok {
+				events = nil
+				pollC = nil
+				continue
+			}
+			switch {
+			case item.err != nil:
+				observe(nil, item.err)
+			case command.Decode == nil:
+				observe([]Event{item.Event}, nil)
+			case abortWhy == "":
+				observe(command.Decode(item.raw))
+			}
+		case <-pollC:
+			if abortWhy == "" {
+				observe(command.Poll())
 			}
 		case <-ctxDone:
 			ctxDone = nil
@@ -251,10 +296,12 @@ func (r *Runner) Run(ctx context.Context, spec *Spec, cb Callbacks) *Outcome {
 		out.Status, out.Reason = StatusTimedOut, fmt.Sprintf("exceeded the %s time limit", spec.Timeout)
 	case res == nil:
 		out.Status = StatusFailed
-		out.Reason = fmt.Sprintf("claude exited with code %d without a result", out.ExitCode)
+		out.Reason = fmt.Sprintf("%s exited with code %d without a result", command.Name, out.ExitCode)
 		if tail := lastLines(out.Stderr, 5); tail != "" {
 			out.Reason += ": " + tail
 		}
+	case command.Decode != nil && out.ExitCode != 0 && !res.IsError:
+		out.Status, out.Reason = StatusFailed, fmt.Sprintf("%s exited with code %d", command.Name, out.ExitCode)
 	case strings.Contains(res.Subtype, "budget"):
 		out.Status, out.Reason = StatusBudgetExceeded, "the run hit its budget"
 	// A provider other than Anthropic's reports no usage windows, only the
@@ -288,7 +335,7 @@ func (r *Runner) escalate(pgid int, exited <-chan struct{}) {
 	}
 	for _, s := range steps {
 		if err := syscall.Kill(-pgid, s.sig); err != nil && !errors.Is(err, syscall.ESRCH) {
-			r.log().Warn("signal claude", "pid", pgid, "signal", s.sig, "error", err)
+			r.log().Warn("signal agent", "pid", pgid, "signal", s.sig, "error", err)
 		}
 		if s.wait == 0 {
 			return
@@ -301,19 +348,30 @@ func (r *Runner) escalate(pgid int, exited <-chan struct{}) {
 	}
 }
 
-func readEvents(pr *os.File, events chan<- Event) {
+type streamEvent struct {
+	Event
+	raw []byte
+	err error
+}
+
+func readEvents(pr *os.File, events chan<- streamEvent, decode bool) {
 	defer close(events)
 	sc := bufio.NewScanner(pr)
 	// Tool results can be large; bufio's 64 KiB default kills runs.
 	sc.Buffer(make([]byte, 64<<10), 32<<20)
-	seq := 0
 	for sc.Scan() {
 		line := bytes.TrimSpace(sc.Bytes())
 		if len(line) == 0 {
 			continue
 		}
-		seq++
-		events <- ParseLine(seq, line)
+		if decode {
+			events <- streamEvent{raw: bytes.Clone(line)}
+		} else {
+			events <- streamEvent{Event: ParseLine(0, line)}
+		}
+	}
+	if err := sc.Err(); err != nil && !errors.Is(err, os.ErrClosed) {
+		events <- streamEvent{err: err}
 	}
 }
 

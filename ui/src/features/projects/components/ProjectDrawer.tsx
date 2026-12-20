@@ -157,7 +157,7 @@ function DetailsTab({ project }: { project: Project }) {
 				<Form.Item
 					name="product_context"
 					label="Product context"
-					extra="What the product is, who uses it, and what matters. Claude reads this when it defines requirements and triages feedback."
+					extra="What the product is, who uses it, and what matters. The agent reads this when it defines requirements and triages feedback."
 				>
 					<Input.TextArea autoSize={{ minRows: 6 }} />
 				</Form.Item>

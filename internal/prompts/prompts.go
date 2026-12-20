@@ -1,4 +1,4 @@
-// Package prompts renders the instructions given to each kind of Claude run.
+// Package prompts renders the instructions given to each kind of agent run.
 //
 // Templates live next to this file and are embedded. Every run records the
 // version (a hash of the template) it was given, so a change in behaviour can

@@ -115,7 +115,7 @@ func (p *Pipeline) learn(ctx context.Context, job db.Job, u db.Unit) error {
 			Description:  learnDescription(meta, u),
 			Origin:       domain.OriginRetrospective,
 			State:        domain.StateProposed,
-			CreatedBy:    "claude",
+			CreatedBy:    run.Engine,
 			ParentUnitID: u.ID,
 		})
 		if err != nil {
@@ -124,14 +124,14 @@ func (p *Pipeline) learn(ctx context.Context, job db.Job, u db.Unit) error {
 		meta.SuggestedUnitID, meta.SuggestedUnit = child.ID, domain.Label(child.Seq)
 	}
 	raw, _ := json.Marshal(meta)
-	if _, err := p.saveDoc(ctx, u, DocRetrospective, learnDocument(meta), string(raw), "claude", run.ID); err != nil {
+	if _, err := p.saveDoc(ctx, u, DocRetrospective, learnDocument(meta), string(raw), run.Engine, run.ID); err != nil {
 		return err
 	}
 	msg := "retrospective: the conventions need no change"
 	if meta.SuggestedUnit != "" {
 		msg = fmt.Sprintf("retrospective: %s proposes %d change(s) to the conventions", meta.SuggestedUnit, len(meta.Changes))
 	}
-	p.activity(ctx, u.ID, "claude", "retrospective", msg, map[string]string{"run_id": run.ID, "unit_id": meta.SuggestedUnitID})
+	p.activity(ctx, u.ID, run.Engine, "retrospective", msg, map[string]string{"run_id": run.ID, "unit_id": meta.SuggestedUnitID})
 	p.changed("unit", u.ID)
 	return nil
 }
@@ -173,7 +173,7 @@ func (p *Pipeline) learnData(ctx context.Context, u db.Unit, checkouts []db.List
 
 	versions, _ := p.Store.Q.ListDocumentVersions(ctx, db.ListDocumentVersionsParams{UnitID: u.ID, Kind: DocReview})
 	for i := len(versions) - 1; i >= 0; i-- {
-		if versions[i].Author != "claude" {
+		if versions[i].RunID == "" {
 			continue // a person's request, which the feedback below holds
 		}
 		doc, err := p.Store.Q.GetDocumentVersion(ctx, db.GetDocumentVersionParams{UnitID: u.ID, Kind: DocReview, Version: versions[i].Version})
@@ -204,7 +204,7 @@ func (p *Pipeline) learnData(ctx context.Context, u db.Unit, checkouts []db.List
 	for _, kind := range []string{DocRequirement, DocSpec} {
 		versions, _ := p.Store.Q.ListDocumentVersions(ctx, db.ListDocumentVersionsParams{UnitID: u.ID, Kind: kind})
 		for _, v := range versions {
-			if v.Author != "claude" {
+			if v.RunID == "" {
 				data.EditedDocs = append(data.EditedDocs, fmt.Sprintf("%s v%d", kind, v.Version))
 			}
 		}
