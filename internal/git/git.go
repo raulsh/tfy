@@ -6,12 +6,15 @@ package git
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/raulsh/tfy/internal/proc"
 )
 
 // Git runs the git binary with the user's own environment (so pushes use the
@@ -50,7 +53,7 @@ func (g *Git) run(ctx context.Context, dir string, args ...string) (string, erro
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true", "LC_ALL=C")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
+	if err := proc.Run(cmd); err != nil {
 		return "", &Error{Args: args, Stderr: stderr.String(), Err: err}
 	}
 	return strings.TrimSpace(stdout.String()), nil
@@ -126,14 +129,115 @@ func (g *Git) CurrentBranch(ctx context.Context, dir string) (string, error) {
 	return out, nil
 }
 
+// inProgressMarkers are the files and directories under .git that mark a
+// multi-step operation not yet committed or aborted.
+var inProgressMarkers = []string{
+	"MERGE_HEAD",
+	"CHERRY_PICK_HEAD",
+	"REVERT_HEAD",
+	"rebase-merge",
+	"rebase-apply",
+}
+
 // SwitchBranch checks out branch, creating it at start if it does not exist.
+// When branch is already checked out, it leaves the working tree and any
+// operation in progress untouched so a resumed or retried run can carry on.
+// Otherwise, any unfinished merge, rebase, cherry-pick or revert is aborted
+// first so git switch can move onto branch.
 func (g *Git) SwitchBranch(ctx context.Context, dir, branch, start string) error {
+	if g.onBranch(ctx, dir, branch) {
+		return nil
+	}
+	g.abortInProgress(ctx, dir)
+	if g.onBranch(ctx, dir, branch) {
+		return nil
+	}
 	if _, err := g.RevParse(ctx, dir, "refs/heads/"+branch); err == nil {
 		_, err := g.run(ctx, dir, "switch", "--quiet", branch)
 		return err
 	}
 	_, err := g.run(ctx, dir, "switch", "--quiet", "-c", branch, start)
 	return err
+}
+
+func (g *Git) onBranch(ctx context.Context, dir, branch string) bool {
+	cur, err := g.CurrentBranch(ctx, dir)
+	if err != nil || cur != branch {
+		return false
+	}
+	_, err = g.RevParse(ctx, dir, "refs/heads/"+branch)
+	return err == nil
+}
+
+func (g *Git) gitDir(ctx context.Context, dir string) (string, error) {
+	dot := filepath.Join(dir, ".git")
+	if fi, err := os.Stat(dot); err == nil && fi.IsDir() {
+		return dot, nil
+	}
+	out, err := g.run(ctx, dir, "rev-parse", "--git-dir")
+	if err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(out) {
+		out = filepath.Join(dir, out)
+	}
+	return out, nil
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func rebasing(gitDir string) bool {
+	return fileExists(filepath.Join(gitDir, "rebase-merge")) || fileExists(filepath.Join(gitDir, "rebase-apply"))
+}
+
+func (g *Git) inProgress(ctx context.Context, dir string) bool {
+	gd, err := g.gitDir(ctx, dir)
+	if err != nil {
+		return false
+	}
+	for _, m := range inProgressMarkers {
+		if fileExists(filepath.Join(gd, m)) {
+			return true
+		}
+	}
+	return false
+}
+
+// abortInProgress aborts any unfinished merge, rebase, cherry-pick or revert
+// in dir, and clears unmerged index entries left behind by --quit, so branch
+// switches are not refused.
+func (g *Git) abortInProgress(ctx context.Context, dir string) {
+	gd, err := g.gitDir(ctx, dir)
+	if err != nil {
+		return
+	}
+	if rebasing(gd) {
+		if _, err := g.run(ctx, dir, "rebase", "--abort"); err != nil {
+			_, _ = g.run(ctx, dir, "am", "--abort")
+			_, _ = g.run(ctx, dir, "rebase", "--quit")
+			_, _ = g.run(ctx, dir, "reset", "--merge")
+		}
+	}
+	for _, op := range []struct {
+		marker string
+		subcmd string
+	}{
+		{marker: "MERGE_HEAD", subcmd: "merge"},
+		{marker: "CHERRY_PICK_HEAD", subcmd: "cherry-pick"},
+		{marker: "REVERT_HEAD", subcmd: "revert"},
+	} {
+		if fileExists(filepath.Join(gd, op.marker)) {
+			if _, err := g.run(ctx, dir, op.subcmd, "--abort"); err != nil {
+				_, _ = g.run(ctx, dir, "reset", "--merge")
+			}
+		}
+	}
+	if unmerged, err := g.run(ctx, dir, "ls-files", "--unmerged"); err == nil && unmerged != "" {
+		_, _ = g.run(ctx, dir, "reset", "--merge")
+	}
 }
 
 // FetchInto copies srcRef from another repository (by path or URL) into
@@ -143,18 +247,34 @@ func (g *Git) FetchInto(ctx context.Context, dir, src, srcRef, dstRef string) er
 	return err
 }
 
-// Dirty reports whether the working tree has uncommitted changes.
+// Dirty reports whether the working tree has uncommitted changes or an
+// unfinished git operation.
 func (g *Git) Dirty(ctx context.Context, dir string) (bool, error) {
 	out, err := g.run(ctx, dir, "status", "--porcelain")
-	return out != "", err
+	if err != nil || out != "" {
+		return out != "", err
+	}
+	return g.inProgress(ctx, dir), nil
 }
 
 // CommitAll stages everything and commits it; it reports whether there was
 // anything to commit. Commits are never signed: signing would need an agent.
+// Unresolved conflicts or an unfinished rebase are refused rather than staged
+// with conflict markers.
 func (g *Git) CommitAll(ctx context.Context, dir, message string) (bool, error) {
 	dirty, err := g.Dirty(ctx, dir)
 	if err != nil || !dirty {
 		return false, err
+	}
+	unmerged, err := g.run(ctx, dir, "ls-files", "--unmerged")
+	if err != nil {
+		return false, err
+	}
+	if unmerged != "" {
+		return false, errors.New("unresolved merge conflicts remain in the working tree")
+	}
+	if gd, err := g.gitDir(ctx, dir); err == nil && rebasing(gd) {
+		return false, errors.New("an unfinished rebase remains in the working tree")
 	}
 	if _, err := g.run(ctx, dir, "add", "-A"); err != nil {
 		return false, err
@@ -255,7 +375,7 @@ func (g *Git) ReadBlob(ctx context.Context, dir, blob string) (string, error) {
 	cmd.Dir = dir
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
+	if err := proc.Run(cmd); err != nil {
 		return "", &Error{Args: []string{"cat-file", "blob", blob}, Stderr: stderr.String(), Err: err}
 	}
 	return stdout.String(), nil

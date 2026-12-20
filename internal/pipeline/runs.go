@@ -531,6 +531,9 @@ type eventView struct {
 // error the job should end with.
 func (p *Pipeline) runFailed(ctx context.Context, u db.Unit, run db.Run, out *claude.Outcome) error {
 	reason := out.Reason
+	if !p.stillInState(ctx, u) {
+		return &stopError{fmt.Errorf("%s run %s: %s", run.Kind, out.Status, cmp.Or(reason, string(out.Status)))}
+	}
 	switch {
 	case out.Status == claude.StatusRateLimited:
 		return p.waitOnLimit(ctx, u, out)

@@ -64,6 +64,7 @@ type mergePayload struct {
 	Notes       []string       `json:"notes,omitempty"`
 	Findings    string         `json:"findings,omitempty"`
 	RequestedBy string         `json:"requested_by,omitempty"`
+	Retry       bool           `json:"retry,omitempty"`
 }
 
 // merge asks the merge run for decisions and carries them out until every
@@ -76,7 +77,12 @@ func (p *Pipeline) merge(ctx context.Context, job db.Job, u db.Unit) error {
 	}
 	settings := domain.ParseProjectSettings(project.Settings)
 	d, carried := payload.Decision, payload.Decision != nil
-	next := mergePayload{Notes: payload.Notes, Findings: payload.Findings, RequestedBy: payload.RequestedBy}
+	next := mergePayload{
+		Notes:       payload.Notes,
+		Findings:    payload.Findings,
+		RequestedBy: payload.RequestedBy,
+		Retry:       payload.Retry,
+	}
 	for {
 		urs, err := p.syncPRs(ctx, u)
 		if err != nil {
@@ -197,6 +203,9 @@ func (p *Pipeline) decideMerge(ctx context.Context, u db.Unit, urs []db.ListUnit
 	var err error
 	if req.Prompt, req.PromptVersion, err = prompts.Render("merge", data); err != nil {
 		return u, nil, err
+	}
+	if in.Retry {
+		req.Prompt += "\nAn earlier attempt was interrupted, so the checkouts may already hold part of the work. Check `git -C <dir> status` first, and continue from there.\n"
 	}
 	if req.System, err = systemPrompt(urs); err != nil {
 		return u, nil, err

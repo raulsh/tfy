@@ -240,6 +240,7 @@ func (p *Pipeline) develop(ctx context.Context, job db.Job, u db.Unit) error {
 		return err
 	}
 
+	existingBranch := slices.ContainsFunc(targets, func(ur db.ListUnitReposRow) bool { return ur.Branch != "" })
 	branch, err := p.unitBranch(ctx, u, targets)
 	if err != nil {
 		return err
@@ -278,6 +279,8 @@ func (p *Pipeline) develop(ctx context.Context, job db.Job, u db.Unit) error {
 	}
 	if payload.Retry {
 		req.Prompt += "\nAn earlier attempt was interrupted, so the branch may already hold part of the work. Check `git -C <dir> log base/<branch>..HEAD` and `git -C <dir> status` first, and continue from there.\n"
+	} else if existingBranch && payload.Findings == "" {
+		req.Prompt += "\nThis branch already exists from an earlier attempt, so it may hold previous work. Check `git -C <dir> log base/<branch>..HEAD` and `git -C <dir> status` first, and update it to match the current docs/spec.md.\n"
 	}
 	if req.System, err = systemPrompt(urs); err != nil {
 		return err

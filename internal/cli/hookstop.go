@@ -1,14 +1,16 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/raulsh/tfy/internal/git"
 )
 
 func newHookStopCmd() *cobra.Command {
@@ -44,9 +46,10 @@ func runHookStop(in io.Reader, errw io.Writer, dirs []string) int {
 		return 0
 	}
 	var dirty []string
+	g := &git.Git{}
+	ctx := context.Background()
 	for _, d := range dirs {
-		out, err := exec.Command("git", "-C", d, "status", "--porcelain").Output()
-		if err == nil && strings.TrimSpace(string(out)) != "" {
+		if ok, err := g.Dirty(ctx, d); err == nil && ok {
 			dirty = append(dirty, d)
 		}
 	}

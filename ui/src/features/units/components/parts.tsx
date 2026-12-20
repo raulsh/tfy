@@ -451,16 +451,44 @@ export function UnitActions({ unit, size = "middle" }: { unit: UnitDetail | Unit
 					Refresh PRs
 				</Button>
 			)}
-			{has("back") && (
-				<Button size={size} icon={<Undo2 size={14} />} onClick={() => run("back")}>
-					Back to requirement
-				</Button>
-			)}
-			{has("revise-spec") && (
-				<Button size={size} icon={<Undo2 size={14} />} onClick={() => run("revise-spec")}>
-					Revise spec
-				</Button>
-			)}
+			{has("back") &&
+				(unit.busy ? (
+					<Popconfirm
+						title="Stop the running work and go back to the requirement?"
+						onConfirm={() => run("back")}
+						okText="Go back"
+					>
+						<Button size={size} icon={<Undo2 size={14} />} loading={busy("back")}>
+							Back to requirement
+						</Button>
+					</Popconfirm>
+				) : (
+					<Button size={size} icon={<Undo2 size={14} />} loading={busy("back")} onClick={() => run("back")}>
+						Back to requirement
+					</Button>
+				))}
+			{has("revise-spec") &&
+				(unit.busy ? (
+					<Popconfirm
+						title="Stop the running work and go back to the spec?"
+						description="Any work already on the branch stays in the workspace."
+						onConfirm={() => run("revise-spec")}
+						okText="Back to spec"
+					>
+						<Button size={size} icon={<Undo2 size={14} />} loading={busy("revise-spec")}>
+							{unit.state === "developing" || unit.state === "publishing" ? "Back to spec" : "Revise spec"}
+						</Button>
+					</Popconfirm>
+				) : (
+					<Button
+						size={size}
+						icon={<Undo2 size={14} />}
+						loading={busy("revise-spec")}
+						onClick={() => run("revise-spec")}
+					>
+						{unit.state === "developing" || unit.state === "publishing" ? "Back to spec" : "Revise spec"}
+					</Button>
+				))}
 			{has("mark-released") && (
 				<Popconfirm
 					title="Mark this unit released?"
