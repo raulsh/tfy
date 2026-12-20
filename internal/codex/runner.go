@@ -143,11 +143,15 @@ func (r Runner) args(s *claude.Spec) ([]string, error) {
 		return nil, errors.New("missing Codex guard")
 	}
 	args := []string{"exec", "--json", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--dangerously-bypass-hook-trust"}
-	for _, f := range []string{"apps", "plugins", "browser_use", "computer_use", "image_generation", "multi_agent_v2", "goals", "shell_snapshot", "code_mode_host"} {
+	for _, f := range []string{"apps", "plugins", "browser_use", "computer_use", "image_generation", "multi_agent_v2", "goals", "shell_snapshot"} {
 		args = append(args, "--disable", f)
 	}
 	if s.NoSessionPersistence {
-		args = append(args, "--ephemeral", "--disable", "shell_tool", "--disable", "view_image")
+		args = append(args, "--ephemeral", "--disable", "shell_tool", "--disable", "view_image", "--disable", "code_mode_host")
+	} else {
+		// Some models can only reach exec_command and apply_patch through
+		// Code Mode. The inner tools still use our hook and stage sandbox.
+		args = append(args, "--enable", "code_mode_host")
 	}
 	set := func(key, value string) { args = append(args, "-c", key+"="+value) }
 	set("approval_policy", quote("never"))

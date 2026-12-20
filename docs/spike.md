@@ -242,3 +242,9 @@ The adapter uses `exec fork` for compatible continuations. It never passes sessi
 - Child commands are absent from the parent's JSON stream. The child hooks have the parent's `session_id` and a separate `agent_id`. tfy polls its private journal while the parent waits. It pairs shell and patch hooks by child, tool and call ID. The Agents page uses the start hook's type and model, tool names and a bounded final report. The CLI supplied no per-child token counts in this stream.
 - A child could write under `docs/` during Plan. The sandbox blocked a checkout write and the guard blocked a push. Cancelling while the parent waited stopped the child before its delayed write.
 - The scripted child 429 appeared as a failed wait with an `errored` child and no stop hook. The parent still returned a valid structured answer and a successful `turn.completed`. tfy retains the limit, rejects incomplete child work and does not advance the stage.
+
+### Code Mode workspace execution (0.178.0)
+
+Some models, including the default model observed in a planning run, use `tool_mode=code_mode_only`. Their `exec` tool calls `exec_command` inside the Code Mode host. With `--disable code_mode_host`, the CLI emits a warning about unavailable Code Mode, then accepts the model's final JSON even if every read failed. Direct `exec_command` tests missed this path.
+
+tfy enables the host for workspace stages and aborts if Codex reports it unavailable. Tool-free stages keep the host disabled. `TestRealCodexCodeMode` uses the installed CLI with a local provider to exercise the wrapper, read the requirement, write the spec, deny a push, and check that review can read the spec without writing files.

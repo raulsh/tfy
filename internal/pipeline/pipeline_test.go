@@ -182,6 +182,9 @@ func fakeAgent() int {
 		// plan has no usage credits for: every run of it is refused.
 		token := os.Getenv("CLAUDE_CODE_OAUTH_TOKEN")
 		if codex {
+			if controlLists("disabled-code-mode", kind) {
+				emit(map[string]any{"type": "item.completed", "item": map[string]any{"type": "error", "severity": "warning", "message": "Code Mode is unavailable because code-mode host is disabled."}})
+			}
 			if os.Getenv("CODEX_API_KEY") == "limited" {
 				emit(map[string]any{"type": "turn.failed", "error": map[string]string{"message": "You've hit your usage limit."}})
 				return 1
@@ -269,7 +272,9 @@ func fakeAgent() int {
 		_ = os.WriteFile("docs/requirement.md", []byte(body), 0o644)
 		out = map[string]any{"title": "Report degraded health", "kind": "bugfix", "summary": "Health should say degraded.", "open_questions": []string{}}
 	case strings.Contains(schema, "acceptance_criteria"):
-		_ = os.WriteFile("docs/spec.md", []byte("# Spec\n\n## Acceptance criteria\n- AC-1: returns degraded\n"), 0o644)
+		if !controlLists("no-document", "plan") {
+			_ = os.WriteFile("docs/spec.md", []byte("# Spec\n\n## Acceptance criteria\n- AC-1: returns degraded\n"), 0o644)
+		}
 		// $FAKE_CONTROL/artifacts/ becomes docs/artifacts/, links and all.
 		if src := filepath.Join(os.Getenv("FAKE_CONTROL"), "artifacts"); fileExists(src) {
 			_ = os.RemoveAll("docs/artifacts")

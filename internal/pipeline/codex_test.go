@@ -243,3 +243,43 @@ func TestCodexSubagentsFollowUnit(t *testing.T) {
 		t.Fatalf("incomplete development passed: %+v", rs)
 	}
 }
+
+func TestCodexWorkspaceFailures(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.addCodex("work", "test-key")
+	pr := h.project()
+	h.useAccounts(pr, domain.RunSettings{Accounts: []string{"work", "machine"}, Stages: domain.RunOverrides{"define": {Account: "machine"}}})
+	u, err := h.p.CreateUnit(ctx, CreateUnitInput{ProjectID: pr.ID, Title: "Test workspace access"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u = h.waitState(u.ID, domain.StateDefinitionReview)
+	act := func(action string) {
+		t.Helper()
+		if _, err := h.p.Act(ctx, u.ID, action, ActionInput{}); err != nil {
+			t.Fatal(err)
+		}
+		h.waitIdle(action, func() bool { return !h.p.Busy(ctx, u.ID) })
+	}
+	h.setControl("no-document", "plan")
+	act(ActionMarkReady)
+	if runs := h.runs(u.ID, "plan"); len(runs) != 1 || runs[0].Status != "failed" || !strings.Contains(runs[0].Reason, "docs/spec.md") {
+		t.Fatalf("missing spec: %+v", runs)
+	}
+	h.setControl("no-document", "")
+	act(ActionRetry)
+	u = h.waitState(u.ID, domain.StateSpecReview)
+	h.setControl("disabled-code-mode", "review")
+	act(ActionApproveSpec)
+	u, err = h.st.Q.GetUnit(ctx, u.ID)
+	if err != nil || u.State != string(domain.StateReviewing) || u.Attention != string(domain.AttentionFailed) || !strings.Contains(u.AttentionDetail, "workspace execution unavailable") {
+		t.Fatalf("blocked review: %v %s %s", err, u.State, u.AttentionDetail)
+	}
+	if rs := h.runs(u.ID, "review"); len(rs) != 1 || rs[0].Status != "aborted" || len(h.runs(u.ID, "develop")) != 1 {
+		t.Errorf("unexpected runs: %+v", rs)
+	}
+	if _, err = h.st.Q.LatestDocument(ctx, db.LatestDocumentParams{UnitID: u.ID, Kind: DocReview}); !store.IsNotFound(err) {
+		t.Errorf("blocked review should not have been recorded: %v", err)
+	}
+}

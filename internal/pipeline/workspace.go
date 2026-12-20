@@ -158,7 +158,17 @@ func readDoc(u db.Unit, kind string) (string, error) {
 		return "", fmt.Errorf("document %s has no file", kind)
 	}
 	b, err := os.ReadFile(filepath.Join(u.WorkspacePath, rel))
-	return string(b), err
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("the run finished without writing %s", rel)
+	}
+	if err != nil {
+		return "", err
+	}
+	content := string(b)
+	if strings.TrimSpace(content) == "" {
+		return "", fmt.Errorf("the run left %s empty", rel)
+	}
+	return content, nil
 }
 
 // writeDoc writes a unit document to its workspace file.
@@ -177,14 +187,8 @@ func writeDoc(u db.Unit, kind, content string) error {
 // snapshotDoc stores the workspace file as a new version when it changed.
 func (p *Pipeline) snapshotDoc(ctx context.Context, u db.Unit, kind, meta string, run db.Run) (db.Document, error) {
 	content, err := readDoc(u, kind)
-	if errors.Is(err, fs.ErrNotExist) {
-		return db.Document{}, fmt.Errorf("the run finished without writing %s", docFiles[kind])
-	}
 	if err != nil {
 		return db.Document{}, err
-	}
-	if strings.TrimSpace(content) == "" {
-		return db.Document{}, fmt.Errorf("the run left %s empty", docFiles[kind])
 	}
 	return p.saveDoc(ctx, u, kind, content, meta, run.Engine, run.ID)
 }
