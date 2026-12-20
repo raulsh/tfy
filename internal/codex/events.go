@@ -196,6 +196,11 @@ func (d *decoder) decode(raw []byte) ([]claude.Event, error) {
 		case "mcp_tool_call", "web_search":
 			return events, fmt.Errorf("unexpected Codex tool: %s", i.Type)
 		case "error":
+			// The CLI can report a disabled execution host as a warning, then
+			// return a successful turn with a fabricated plan or review verdict.
+			if !d.spec.NoSessionPersistence && unavailableHost.MatchString(i.Message) {
+				return events, fmt.Errorf("Codex workspace execution unavailable: %s", i.Message)
+			}
 			if i.Severity != "warning" {
 				d.lastError = i.Message
 			}
@@ -241,5 +246,7 @@ func (d *decoder) decode(raw []byte) ([]claude.Event, error) {
 	}
 	return events, nil
 }
+
+var unavailableHost = regexp.MustCompile(`(?i)code[ -]mode (?:is unavailable|host is (?:disabled|unavailable))`)
 
 var limitMessage = regexp.MustCompile(`(?i)\b429\b|usage[ _-]limit|rate[ _-]limit|too many requests|insufficient_quota`)

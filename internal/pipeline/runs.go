@@ -422,6 +422,23 @@ func (p *Pipeline) runOnce(ctx context.Context, req runRequest, as domain.Assign
 			}
 		},
 	})
+	// A valid JSON answer alone does not complete a document stage. Record
+	// missing output on the run as well as the unit, before a future handoff
+	// can mistake it for successful work.
+	if inWorkspace && out.Status == claude.StatusSucceeded {
+		var doc string
+		switch req.Kind {
+		case "define":
+			doc = DocRequirement
+		case "plan":
+			doc = DocSpec
+		}
+		if doc != "" {
+			if _, err := readDoc(req.Unit, doc); err != nil {
+				out.Status, out.Reason = claude.StatusFailed, err.Error()
+			}
+		}
+	}
 	p.board.finish(runID)
 	p.boardChanged()
 

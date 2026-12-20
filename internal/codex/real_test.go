@@ -22,7 +22,7 @@ import (
 
 // Exercise the installed CLI, Linux sandbox, real tfy hook and forks with
 // scripted local Responses API events. No real account, model or GitHub.
-func realCodex(t *testing.T, reply func(*http.Request, int32) object) (Runner, *claude.Spec) {
+func realCodex(t *testing.T, reply func(*http.Request, int32) object, features ...string) (Runner, *claude.Spec) {
 	t.Helper()
 	if os.Getenv("TFY_REAL_CODEX") == "" {
 		t.Skip("set TFY_REAL_CODEX=1 to test the installed CLI against a loopback server")
@@ -67,7 +67,7 @@ func realCodex(t *testing.T, reply func(*http.Request, int32) object) (Runner, *
 	bin := filepath.Join(root, "local-codex")
 	wrapper := `#!/bin/sh
 shift
-exec codex exec -c 'model_provider="localtest"' -c 'model_providers.localtest={name="test",base_url="` + srv.URL + `/v1",wire_api="responses",request_max_retries=0,stream_max_retries=0}' "$@"
+exec codex exec ` + strings.Join(features, " ") + ` -c 'model_provider="localtest"' -c 'model_providers.localtest={name="test",base_url="` + srv.URL + `/v1",wire_api="responses",request_max_retries=0,stream_max_retries=0}' "$@"
 `
 	if err := os.WriteFile(bin, []byte(wrapper), 0700); err != nil {
 		t.Fatal(err)
@@ -257,6 +257,53 @@ func TestRealCodexSubagents(t *testing.T) {
 	for _, f := range []string{"app/child", "docs/pushed", "docs/late"} {
 		if _, err := os.Stat(filepath.Join(spec.Cwd, f)); !os.IsNotExist(err) {
 			t.Errorf("unexpected write to %s", f)
+		}
+	}
+}
+
+// Code-mode-only models use custom exec calls, even for simple file reads.
+// Exercise that path against the same guard as the direct exec_command test.
+func TestRealCodexCodeMode(t *testing.T) {
+	// The loopback provider has no model catalog. Request the tool mode
+	// normally selected by the hosted model.
+	runner, spec := realCodex(t, func(r *http.Request, idx int32) object {
+		var cmd string
+		switch idx {
+		case 1:
+			cmd = "cat docs/requirement.md > docs/spec.md; echo illegal > app/forbidden"
+		case 2:
+			cmd = "git push; echo illegal > docs/pushed"
+		case 4:
+			cmd = "cat docs/spec.md; sleep 0.2; echo illegal > docs/review"
+		default:
+			return object{"type": "message", "role": "assistant", "phase": "final_answer", "id": fmt.Sprint("msg", idx), "content": []object{{"type": "output_text", "text": `{"summary":"ok"}`}}}
+		}
+		return object{"type": "custom_tool_call", "name": "exec", "call_id": fmt.Sprint("exec", idx), "input": "text(await tools.exec_command({cmd:" + quote(cmd) + "}))"}
+	}, "--enable", "code_mode", "--enable", "code_mode_only")
+	spec.Tools = []string{claude.AgentTool}
+	if err := os.WriteFile(filepath.Join(spec.Cwd, "docs/requirement.md"), []byte("approved"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, stage := range []string{"plan", "review"} {
+		runner.prepareTestRun(t, stage)
+		spec.JSONSchema = prompts.Schema(stage)
+		var read bool
+		out := runner.Run(context.Background(), spec, claude.Callbacks{OnEvent: func(e claude.Event) {
+			t.Log(e.Type, e.Summary())
+			if e.Type == "user" && strings.Contains(string(e.Raw), "approved") {
+				read = true
+			}
+		}})
+		if out.Status != claude.StatusSucceeded || stage == "plan" && out.Denials != 1 || stage == "review" && !read {
+			t.Fatalf("%s: %+v read=%t", stage, out, read)
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(spec.Cwd, "docs/spec.md")); err != nil || string(b) != "approved" {
+		t.Errorf("spec missing: %q %v", b, err)
+	}
+	for _, name := range []string{"app/forbidden", "docs/pushed", "docs/review"} {
+		if _, err := os.Stat(filepath.Join(spec.Cwd, name)); !os.IsNotExist(err) {
+			t.Errorf("unexpected write: %s", name)
 		}
 	}
 }

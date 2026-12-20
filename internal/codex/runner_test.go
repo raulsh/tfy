@@ -71,6 +71,11 @@ func TestCodexOutcomes(t *testing.T) {
 {"type":"turn.completed"}`, "1", claude.StatusFailed},
 		{"API failure", `{"type":"turn.failed","error":{"message":"invalid key"}}`, "1", claude.StatusFailed},
 		{"limit", `{"type":"turn.failed","error":{"message":"You’ve hit your usage limit."}}`, "1", claude.StatusRateLimited},
+		{"disabled workspace host", `{"type":"item.completed","item":{"type":"error","severity":"warning","message":"Code Mode is unavailable because code-mode host is disabled. Code mode will fail closed."}}
+{"type":"item.completed","item":{"type":"agent_message","phase":"final_answer","text":"{}"}}
+{"type":"turn.completed"}`, "0", claude.StatusAborted},
+		{"missing workspace host", `{"type":"item.completed","item":{"type":"error","severity":"warning","message":"Code Mode is unavailable because the host executable was not found."}}
+{"type":"turn.completed"}`, "0", claude.StatusAborted},
 		{"unsafe event", `{"type":"item.started","item":{"type":"mcp_tool_call"}}`, "0", claude.StatusAborted},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
