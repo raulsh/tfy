@@ -248,3 +248,5 @@ The adapter uses `exec fork` for compatible continuations. It never passes sessi
 Some models, including the default model observed in a planning run, use `tool_mode=code_mode_only`. Their `exec` tool calls `exec_command` inside the Code Mode host. With `--disable code_mode_host`, the CLI emits a warning about unavailable Code Mode, then accepts the model's final JSON even if every read failed. Direct `exec_command` tests missed this path.
 
 tfy enables the host for workspace stages and aborts if Codex reports it unavailable. Tool-free stages keep the host disabled. `TestRealCodexCodeMode` uses the installed CLI with a local provider to exercise the wrapper, read the requirement, write the spec, deny a push, and check that review can read the spec without writing files.
+
+The shell hook gets the original script. The JSON command event can show the same script as a `/bin/bash -c` argument with adjacent single- and double-quoted fragments. The monitor must decode the shell escapes in the double-quoted fragments once before checking the inner script. Otherwise a valid search can look malformed and a quoted `git push` can go undetected.
