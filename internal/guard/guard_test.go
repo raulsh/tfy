@@ -89,3 +89,43 @@ func TestCheckOnlyInspectsShellTools(t *testing.T) {
 		t.Fatal("Monitor runs shell commands and must be checked")
 	}
 }
+
+func TestCodexTools(t *testing.T) {
+	for _, tc := range []struct {
+		stage, tool, cmd string
+		allow            bool
+	}{
+		{"issue", "Bash", "ls", false},
+		{"release", "apply_patch", "*** Add File: docs/spec.md", false},
+		{"triage", "Read", "", false},
+		{"review", "apply_patch", "*** Update File: docs/spec.md", false},
+		{"plan", "apply_patch", "*** Update File: docs/spec.md\n*** Move to: app/main.go", false},
+		{"define", "apply_patch", "*** Add File: docs/../app/f", false},
+		{"define", "apply_patch", "*** Add File: docs/artifacts/m.html", true},
+		{"develop", "Bash", "git -C app push", false},
+		{"develop", "Bash", "git -C app commit -m done", true},
+		{"merge", "Bash", "gh pr merge", false},
+		{"review", "Bash", "git -C app diff", true},
+	} {
+		in := Input{ToolName: tc.tool, Cwd: "/ws"}
+		in.ToolInput.Command = tc.cmd
+		if d := CheckCodex(tc.stage, in, true); d.Allow != tc.allow {
+			t.Errorf("%+v: %+v", tc, d)
+		}
+	}
+}
+
+func TestCodexDelegation(t *testing.T) {
+	for _, name := range []string{"spawn_agent", "multi_agent_v1wait_agent", "multi_agent_v1close_agent", "send_input", "list_agent_models"} {
+		in := Input{ToolName: name}
+		if !CheckCodex("review", in, true).Allow || CheckCodex("review", in, false).Allow || CheckCodex("issue", in, true).Allow {
+			t.Errorf("wrong access to %s", name)
+		}
+	}
+	for _, in := range []Input{{ToolName: "resume_agent"}, {AgentID: "child", ToolName: "spawn_agent"}, {AgentID: "child", ToolName: "Bash"}, {AgentID: "child", ToolName: "apply_patch"}} {
+		in.ToolInput.Command = "git push"
+		if CheckCodex("review", in, true).Allow {
+			t.Errorf("allowed %+v", in)
+		}
+	}
+}

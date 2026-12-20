@@ -203,3 +203,42 @@ Checked against Antigravity's CLI (`agy`), signed in with a Google account, befo
 | Cost and time? | 68 to 185 seconds and 84k to 214k tokens for a one-paragraph task. |
 
 What it means for tfy: a stage on agy needs a tfy guard as its hook (the stage's tools, reads inside the workspace, writes under `docs/` only), with a check that every tool call that ran passed through it; the workspace path and the conventions written into the agent's prompt; and the structured output parsed out of the reply text. That is a larger build than the Claude engine needed, on a CLI that is quick to change, and the runs above did their tasks poorly. Not built yet.
+
+## Another CLI: Codex 0.178.0 (2026-12-20)
+
+Checked before adding Codex as a second engine, on a unit-shaped workspace (a folder that is not a repository, holding a checkout `app/`), signed in with ChatGPT, on `gpt-6-luna` at low effort.
+
+| Question | Answer | Consequence |
+|---|---|---|
+| How does a run start headless? | `codex exec --json [-m model] [-c model_reasoning_effort=…] -C <cwd> -`, prompt on stdin. JSONL events: `thread.started` (`thread_id`), `turn.started`, `item.started`/`item.completed` (`agent_message` with `phase` commentary/final_answer, `command_execution` with `command`, `aggregated_output`, `exit_code`, `file_change` with `changes[]`, `tool_call`, `error` with `severity`), `turn.completed` (`usage`: input, cached input, output, reasoning tokens). No cost and no model in the stream. | An engine adapter turns items into the run timeline; cost stays 0, tokens are kept. |
+| User configuration? | `--ignore-user-config` skips `$CODEX_HOME/config.toml` (auth still comes from `CODEX_HOME`); `--ignore-rules` skips execpolicy rules. A user config may set `danger-full-access` and `approval_policy = "never"`. | Every run passes both, and its own sandbox and approval policy. |
+| Conventions? | `AGENTS.md` in the working folder loaded even though it is not a repository. | The workspace's conventions go in its `AGENTS.md` (with each checkout's, imported by content). |
+| Sandbox? | `-s workspace-write`: writes in the working folder; `.codex/` there stays read-only ("read-only file system"); a nested checkout's `.git` is writable, so commits work. Network is off unless allowed. Permission profiles (`default_permissions`, `[permissions.<name>.filesystem.":workspace_roots"]` with `read`/`write`/`deny`, beta) can make only `docs` writable; `--sandbox` or `sandbox_mode` overrides them. | Read-only stages get `-s read-only`; define and plan a profile with `docs` writable; develop and merge workspace writes with shell networking disabled. |
+| Do project hooks load? | **No.** `.codex/hooks.json` in an untrusted folder is ignored ("Untrusted project-local configuration is disabled"), and a `git push` to a local bare repository went through. `--trust` would persist trust in the user's config. | Never rely on project hooks. |
+| Hooks from the command line? | **Yes.** `-c 'hooks.PreToolUse=[{matcher="*",hooks=[{type="command",command="…",timeout=30}]}]'` with `--dangerously-bypass-hook-trust` ran for every tool call, and exit 2 blocked the push before it ran (the item list shows no `command_execution` for it). Input matches Claude Code's: `tool_name` `Bash` or `apply_patch`, `tool_input.command` (the shell line, or the patch text), `cwd`, `session_id`, `tool_use_id`, `permission_mode`. | `tfy hook-guard` can guard Codex runs as is; for docs-only stages it must also check `apply_patch` paths. |
+| Do hook runs show in the stream? | **No**, only in stderr when a hook blocks. Whether a hook that cannot start or crashes fails open is not documented ("A PreToolUse error, timeout, or malformed response can let the tool run"). | The guard has to log what it allowed to a per-run file, and the monitor must abort a run whose `command_execution` items outnumber the guard's answers; it also re-checks each command for a push. |
+| Structured output, resume, fork? | `--output-schema <file>`; `codex exec resume <id> -` and `codex exec fork <id> -` take the same flags. Sessions live under `$CODEX_HOME/sessions`. | tfy uses fork and checks the final answer, as tested below. |
+| Efforts and models | Reasoning levels per model: low, medium, high, xhigh, max, ultra (some also persistent). Models such as `gpt-6.3-astra`, `gpt-6.1-sol`, `gpt-6-luna`. | Efforts are per CLI. |
+| Default tools | Feature flags turned on by default include browser use, computer use, image generation, apps, plugins, goals and multi-agent. | Each run disables the features it must not have (`--disable …`), the Codex counterpart of `--tools`. |
+
+### Integration checks with a local Responses API
+
+`TFY_REAL_CODEX=1 go test -count=1 ./internal/codex` runs the installed CLI against a local server with scripted events, a temporary home and a test key. The Linux checks cover these behaviors.
+
+- A missing PreToolUse executable can let a command run. Fast commands and denials may emit only `tool_call` with `tool=exec_command`. Longer commands emit `command_execution` with the wrapper shell and output. tfy journals decisions outside the workspace and aborts on unguarded actions. The OS sandbox is independent of that check.
+- `--ignore-user-config` still permits hooks from `$CODEX_HOME/hooks.json`. tfy refuses a home with that file before bypassing trust for its own hooks.
+- Custom permission profiles with networking disabled let plan write documents while blocking checkout writes. They also let develop commit in nested checkouts and keep review read-only. A writable private scratch directory supports builds. Shell commands cannot see the test key or read the tfy token in this test.
+- Structured answers arrive as JSON text on the final assistant message. A fork gets a different thread ID, keeps the sandbox and reports cumulative token counts including cached input. Codex omits cost. Optional schema properties are nullable for Codex.
+- A simulated 429 with `usage_limit_reached` appeared as an `error` followed by `turn.failed`. The reset appeared as localized prose. tfy uses its default backoff without a numeric timestamp.
+
+The adapter uses `exec fork` for compatible continuations. It never passes session IDs to a different CLI. See the [non-interactive guide](https://developers.openai.com/codex/noninteractive/), [permissions](https://developers.openai.com/codex/permissions/) and [hooks](https://developers.openai.com/codex/hooks/).
+
+### Headless Codex sub-agents (0.178.0)
+
+`TestRealCodexSubagents` uses the same local server to script both parent and worker requests. The installed CLI creates the child, runs its tools, waits and reports the result. See the [Codex sub-agent guide](https://developers.openai.com/codex/subagents/) and [hook reference](https://developers.openai.com/codex/hooks/).
+
+- `agents.enabled` follows the unit setting on the same stages as Claude Code. tfy selects the tested `multi_agent_v1` interface by turning off `multi_agent_v2`. The parent may spawn, wait, send input and close agents. The guard denies nested delegation and reopening saved threads.
+- The parent's `collab_tool_call` items carry a sender, receiver thread IDs, a prompt and `agents_states`. A spawn initially reports `pending_init`. A wait can return a subset of the results. Sending follow-up input can repeat a previous completion, so tfy tracks the new turn from the input hook.
+- Child commands are absent from the parent's JSON stream. The child hooks have the parent's `session_id` and a separate `agent_id`. tfy polls its private journal while the parent waits. It pairs shell and patch hooks by child, tool and call ID. The Agents page uses the start hook's type and model, tool names and a bounded final report. The CLI supplied no per-child token counts in this stream.
+- A child could write under `docs/` during Plan. The sandbox blocked a checkout write and the guard blocked a push. Cancelling while the parent waited stopped the child before its delayed write.
+- The scripted child 429 appeared as a failed wait with an `errored` child and no stop hook. The parent still returned a valid structured answer and a successful `turn.completed`. tfy retains the limit, rejects incomplete child work and does not advance the stage.

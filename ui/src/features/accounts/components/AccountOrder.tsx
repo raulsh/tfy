@@ -50,7 +50,7 @@ export function AccountOrder({
 						<span style={{ fontWeight: 500 }}>{byId[id]?.name ?? id}</span>{" "}
 						<span className="faint">
 							{byId[id] ? `${byId[id].cli} · ${kindLabels[byId[id].kind] ?? byId[id].kind}` : "no such account"}
-							{i === 0 ? " · first choice" : " · takes over at a usage limit"}
+							{i === 0 ? " · first choice" : " · available for stages using this CLI"}
 						</span>
 					</span>
 					<span style={{ display: "flex", gap: 2 }}>
@@ -86,7 +86,7 @@ export function AccountOrder({
 					style={{ width: 260, marginTop: 8 }}
 					placeholder="Add an account…"
 					value={null}
-					options={rest.map((a) => ({ value: a.id, label: `${a.name} (${kindLabels[a.kind] ?? a.kind})` }))}
+					options={rest.map((a) => ({ value: a.id, label: `${a.cli} · ${a.name} (${kindLabels[a.kind] ?? a.kind})` }))}
 					onChange={(id: string) => onChange?.([...ids, id])}
 				/>
 			)}

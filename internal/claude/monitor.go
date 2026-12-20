@@ -172,7 +172,8 @@ func (m *monitor) observeSystem(ev Event) string {
 		if !ok {
 			return ""
 		}
-		if ev.Subtype == SubTaskStarted && t.TaskType == TaskTypeAgent {
+		// Codex can send another task to a previously finished agent.
+		if t.TaskType == TaskTypeAgent && (ev.Subtype == SubTaskStarted || t.Status == "running") {
 			m.agents[t.TaskID] = true
 		} else if t.Ended() != "" {
 			delete(m.agents, t.TaskID)

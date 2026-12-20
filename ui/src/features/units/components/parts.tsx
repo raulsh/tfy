@@ -331,9 +331,9 @@ function waitingText(u: Unit): string {
 		case "proposed":
 			return "Accept the proposal to start defining it, or reject it.";
 		case "definition_review":
-			return "Read the requirement. Mark it ready to start planning, edit it, or ask Claude for a revision.";
+			return "Read the requirement. Mark it ready to start planning, edit it, or ask the agent for a revision.";
 		case "spec_review":
-			return "Read the spec. Approve it to start development, edit it, or ask Claude for a revision.";
+			return "Read the spec. Approve it to start development, edit it, or ask the agent for a revision.";
 		case "releasing":
 			return "Merged. tfy is writing the release notes and following CI on the merge commits.";
 		case "awaiting_merge":
@@ -558,7 +558,7 @@ export function UnitActions({ unit, size = "middle" }: { unit: UnitDetail | Unit
 				<Tooltip
 					title={
 						primary === "approve-spec"
-							? "Starts development: Claude implements the spec, tfy opens the pull requests and reviews them"
+							? "Starts development: the agent implements the spec, tfy opens the pull requests and reviews them"
 							: primary === "back-to-merge"
 								? "The last review approved the pull requests as they are now: merge them without another review"
 								: undefined
@@ -604,10 +604,10 @@ export function UnitActions({ unit, size = "middle" }: { unit: UnitDetail | Unit
 								setFeedback("");
 								message.success(
 									blocked
-										? "Claude is addressing the review"
+										? "The agent is addressing the review"
 										: onPRs
-											? "Claude is making the changes"
-											: "Claude is revising it",
+											? "The agent is making the changes"
+											: "The agent is revising it",
 								);
 							},
 							onError: (e) => message.error(e.message),
@@ -617,10 +617,10 @@ export function UnitActions({ unit, size = "middle" }: { unit: UnitDetail | Unit
 			>
 				<p className="muted" style={{ marginTop: 0 }}>
 					{blocked
-						? "Claude resumes the development session with the review's findings. Add anything else it should fix."
+						? "The agent continues development with the review's findings. Add anything else it should fix."
 						: onPRs
-							? "Claude resumes the development session with your request, even where it goes beyond the spec. tfy pushes the changes to the pull requests and reviews them again, knowing you asked for them."
-							: "Claude resumes its session with your feedback and edits the document in place."}
+							? "The agent continues development with your request, even where it goes beyond the spec. tfy pushes the changes to the pull requests and reviews them again, knowing you asked for them."
+							: "The agent continues with your feedback and edits the document in place."}
 				</p>
 				<Input.TextArea
 					autoFocus

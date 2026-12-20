@@ -255,6 +255,7 @@ type Task struct {
 	TaskType     string     `json:"task_type"`   // on task_started
 	Description  string     `json:"description"` // on progress, what it is doing now
 	SubagentType string     `json:"subagent_type"`
+	Model        string     `json:"model"`
 	Prompt       string     `json:"prompt"`
 	SpawnDepth   int        `json:"spawn_depth"` // 1 for the main agent's sub-agents
 	Status       string     `json:"status"`

@@ -11,6 +11,7 @@ import {
 	useAccounts,
 	useCreateAccount,
 	useDeleteAccount,
+	useEngines,
 	useResumeAccount,
 	useTestAccount,
 	useUpdateAccount,
@@ -65,7 +66,12 @@ function AccountRow({ account: a, first, onEdit }: { account: Account; first: bo
 					<Button size="small" loading={test.isPending} onClick={() => run(false)}>
 						Test
 					</Button>
-					<Button size="small" loading={test.isPending} onClick={() => run(true)} title="A one-word prompt on haiku">
+					<Button
+						size="small"
+						loading={test.isPending}
+						onClick={() => run(true)}
+						title="Send a one-word prompt. This uses your account quota."
+					>
 						Send a prompt
 					</Button>
 					<Button size="small" type="text" icon={<Pencil size={13} />} onClick={onEdit} aria-label="Edit" />
@@ -145,7 +151,7 @@ function TestResult({ result: r }: { result: AccountTest }) {
 					Prompt {r.probe.status}
 					{r.probe.model && <span className="faint"> · {r.probe.model}</span>}
 					{r.probe.reply && <span className="faint"> · replied “{r.probe.reply}”</span>}
-					<span className="faint"> · {usd(r.probe.cost_usd)}</span>
+					{r.apiProvider !== "OpenAI" && <span className="faint"> · {usd(r.probe.cost_usd)}</span>}
 					{r.probe.reason && <div className="muted">{r.probe.reason}</div>}
 				</div>
 			)}
@@ -160,12 +166,15 @@ function AccountModal({ account, onClose }: { account?: Account; onClose: () => 
 	const [form] = Form.useForm();
 	const create = useCreateAccount();
 	const update = useUpdateAccount(account?.id ?? "");
+	const { data: engines } = useEngines();
+	const cli: string = Form.useWatch("cli", form) ?? account?.cli ?? "claude";
+	const kinds = engines?.find((e) => e.name === cli)?.kinds ?? [];
 	const kind: AccountKind = Form.useWatch("kind", form) ?? account?.kind ?? "token";
 	const profile: string | undefined = Form.useWatch(["settings", "aws_profile"], form);
 	const secretLabel = { token: "Token", api_key: "API key", bedrock: "Bedrock API key", machine: "" }[kind];
 	const needsSecret = kind === "token" || kind === "api_key" || (kind === "bedrock" && !profile?.trim());
 	const save = (v: AccountInput & { secret?: string }) => {
-		const input: AccountInput = { ...v, cli: "claude", kind };
+		const input: AccountInput = { ...v, cli, kind, settings: kind === "bedrock" ? v.settings : {} };
 		if (!v.secret) delete input.secret;
 		const done = { onSuccess: onClose, onError: (e: Error) => message.error(e.message) };
 		if (account) update.mutate(input, done);
@@ -184,9 +193,16 @@ function AccountModal({ account, onClose }: { account?: Account; onClose: () => 
 			<Form
 				form={form}
 				layout="vertical"
-				initialValues={account ?? { kind: "token", settings: {} }}
+				initialValues={account ?? { cli: "claude", kind: "token", settings: {} }}
 				onFinish={save}
 				onValuesChange={(changed) => {
+					if ("cli" in changed)
+						form.setFieldsValue({
+							kind: changed.cli === "codex" ? "machine" : "token",
+							secret: undefined,
+							settings: {},
+						});
+					if ("kind" in changed) form.setFieldValue("secret", undefined);
 					// The id follows the name until set by hand.
 					if (!account && "name" in changed && !form.isFieldTouched("id")) {
 						form.setFieldValue(
@@ -201,15 +217,23 @@ function AccountModal({ account, onClose }: { account?: Account; onClose: () => 
 				}}
 			>
 				{!account && (
-					<Form.Item name="kind" label="Signs in with">
-						<Radio.Group
-							optionType="button"
-							options={(["token", "bedrock", "api_key", "machine"] as AccountKind[]).map((k) => ({
-								value: k,
-								label: kindLabels[k],
-							}))}
-						/>
-					</Form.Item>
+					<>
+						<Form.Item name="cli" label="CLI">
+							<Radio.Group
+								optionType="button"
+								options={engines?.map((e) => ({ value: e.name, label: e.name === "codex" ? "Codex" : "Claude Code" }))}
+							/>
+						</Form.Item>
+						<Form.Item name="kind" label="Signs in with">
+							<Radio.Group
+								optionType="button"
+								options={kinds.map((k) => ({
+									value: k,
+									label: kindLabels[k],
+								}))}
+							/>
+						</Form.Item>
+					</>
 				)}
 				<Form.Item name="name" label="Name" rules={[{ required: true, message: "A name is required" }]}>
 					<Input placeholder={kind === "bedrock" ? "Bedrock, us-east-1" : "Work subscription"} />
@@ -230,7 +254,11 @@ function AccountModal({ account, onClose }: { account?: Account; onClose: () => 
 					<Alert
 						type="info"
 						showIcon
-						message="Runs sign in the way the claude command does on this machine: its login, and the provider its settings choose."
+						message={
+							cli === "codex"
+								? "Runs use the server’s Codex login. Run codex login on the server to sign in."
+								: "Runs use the server’s Claude login and its configured provider."
+						}
 						style={{ marginBottom: 16 }}
 					/>
 				)}
@@ -291,7 +319,7 @@ function AccountModal({ account, onClose }: { account?: Account; onClose: () => 
 						)}
 						<Form.Item
 							name="secret"
-							label={secretLabel}
+							label={kind === "api_key" && cli === "codex" ? "OpenAI API key" : secretLabel}
 							rules={[
 								{
 									required: needsSecret && !account?.has_secret,

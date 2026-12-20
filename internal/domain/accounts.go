@@ -11,17 +11,20 @@ import (
 	"time"
 )
 
-// CLIClaude is Claude Code, the coding CLI tfy drives.
-const CLIClaude = "claude"
+// Coding CLIs supported by tfy.
+const (
+	CLIClaude = "claude"
+	CLICodex  = "codex"
+)
 
 // Kinds of account: how one signs in.
 const (
-	// AccountMachine is this machine's own Claude Code login, on whatever
+	// AccountMachine is this machine's own CLI login, on whatever
 	// provider its settings choose: how tfy ran before it had accounts.
 	AccountMachine = "machine"
 	// AccountToken is a Claude subscription's token, from `claude setup-token`.
 	AccountToken = "token"
-	// AccountAPIKey is an Anthropic API key.
+	// AccountAPIKey is an Anthropic or OpenAI API key.
 	AccountAPIKey = "api_key"
 	// AccountBedrock is Claude Code on Amazon Bedrock: a region, and an AWS
 	// profile or a Bedrock API key.
@@ -42,6 +45,13 @@ type CLI struct {
 
 // CLIs, by name.
 var CLIs = map[string]CLI{
+	CLICodex: {
+		Name:    CLICodex,
+		Kinds:   []string{AccountMachine, AccountAPIKey},
+		Stages:  RunKinds,
+		Efforts: allEfforts,
+		Models:  []string{"gpt-6.3-astra", "gpt-6.1-sol", "gpt-6-luna"},
+	},
 	CLIClaude: {
 		Name:    CLIClaude,
 		Kinds:   []string{AccountMachine, AccountToken, AccountAPIKey, AccountBedrock},
@@ -162,6 +172,8 @@ func (a Account) Validate(hasSecret bool) error {
 		return fmt.Errorf("a %s account signs in with one of %s, not %q", a.CLI, strings.Join(cli.Kinds, ", "), a.Kind)
 	}
 	switch {
+	case a.CLI == CLICodex && (a.Settings.Region != "" || a.Settings.AWSProfile != "" || len(a.Settings.Models) != 0):
+		return errors.New("Codex accounts do not use Bedrock settings or Claude model aliases")
 	case NeedsSecret(a.Kind) && !hasSecret:
 		return fmt.Errorf("a %s account needs its secret", strings.ReplaceAll(a.Kind, "_", " "))
 	case a.Kind == AccountBedrock && a.Settings.Region == "":
@@ -220,7 +232,17 @@ func (s AccountSettings) JSON() string {
 
 // ModelFits reports whether model can be given to cli.
 func ModelFits(cli, model string) bool {
-	return cli == CLIClaude && modelName.MatchString(model)
+	if !modelName.MatchString(model) {
+		return false
+	}
+	m := strings.ToLower(model)
+	switch cli {
+	case CLICodex:
+		return !strings.Contains(m, "claude") && !slices.Contains(claudeAliases, ModelFamily(m))
+	case CLIClaude:
+		return !strings.HasPrefix(m, "gpt-") && !strings.HasPrefix(m, "codex")
+	}
+	return false
 }
 
 // Assignment is where a run goes: the account it starts on, its model and

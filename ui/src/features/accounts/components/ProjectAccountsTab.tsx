@@ -6,7 +6,7 @@ import type { Project, RunSettings } from "@/shared/api/types";
 import { Card } from "@/shared/components/OverlayDrawer";
 import { useAccounts, useEngines, useRunSettings } from "../hooks";
 import { AccountOrder } from "./AccountOrder";
-import { StageTable } from "./StageTable";
+import { StageTable, stageDefaults } from "./StageTable";
 
 // A project's accounts, in order of preference, and per stage an account,
 // model and effort level, over the global run settings.
@@ -44,7 +44,7 @@ export function ProjectAccountsTab({ project }: { project: Project }) {
 				<Form.Item
 					name="accounts"
 					label="Accounts"
-					extra="The first runs every stage that names none; the others take over, in order, while it is at its usage limit."
+					extra="The first account is the default. At a usage limit, only accounts using the same CLI can take over."
 				>
 					<AccountOrder
 						accounts={accounts}
@@ -55,14 +55,9 @@ export function ProjectAccountsTab({ project }: { project: Project }) {
 					<StageTable
 						accounts={chosen}
 						engines={engines}
-						inherited={(kind) => {
-							const g = global.stages[kind] ?? {};
-							return {
-								account: g.account && listed.includes(g.account) ? g.account : chosen[0]?.id,
-								model: g.model || config?.stages[kind]?.model,
-								effort: g.effort || config?.stages[kind]?.effort,
-							};
-						}}
+						inherited={(kind, selected) =>
+							stageDefaults(chosen, selected, config?.stages[kind], global.stages[kind] ?? {})
+						}
 					/>
 				</Form.Item>
 				<Button type="primary" htmlType="submit" loading={update.isPending}>

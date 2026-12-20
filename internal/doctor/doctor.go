@@ -39,8 +39,16 @@ type Options struct {
 func Run(ctx context.Context, cfg config.Config, paths config.Paths, opts Options) []Check {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	claude := claudeCheck(ctx, cfg.ClaudeBin)
+	codex := Check{Name: "codex", Status: Warn, Detail: "Codex CLI not installed", Fix: "install Codex to use Codex accounts"}
+	if v, err := output(ctx, cfg.CodexBin, "--version"); err == nil {
+		codex.Status, codex.Detail, codex.Fix = OK, v, ""
+		if claude.Status == Fail {
+			claude.Status = Warn
+		}
+	}
 	checks := []Check{
-		claudeCheck(ctx, cfg.ClaudeBin),
+		claude, codex,
 		ghCheck(ctx, cfg.GHBin),
 		gitCheck(ctx, cfg.GitBin),
 		slkCheck(ctx, cfg.SlkBin),

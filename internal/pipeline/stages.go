@@ -80,6 +80,11 @@ func (p *Pipeline) define(ctx context.Context, job db.Job, u db.Unit) error {
 		if prev, err := p.Store.Q.LastSessionRun(ctx, db.LastSessionRunParams{UnitID: store.NullString(u.ID), Kind: "define"}); err == nil {
 			req.Resume = &prev
 		}
+		initial := data
+		initial.Revision = ""
+		if req.Background, _, err = prompts.Render("define", initial); err != nil {
+			return err
+		}
 	}
 	if req.Prompt, req.PromptVersion, err = prompts.Render("define", data); err != nil {
 		return err
@@ -97,10 +102,10 @@ func (p *Pipeline) define(ctx context.Context, job db.Job, u db.Unit) error {
 	}
 	var meta defineMeta
 	_ = json.Unmarshal([]byte(run.Result), &meta)
-	if _, err := p.snapshotDoc(ctx, u, DocRequirement, run.Result, run.ID); err != nil {
+	if _, err := p.snapshotDoc(ctx, u, DocRequirement, run.Result, run); err != nil {
 		return err
 	}
-	if err := p.snapshotArtifacts(ctx, u, "claude", run.ID); err != nil {
+	if err := p.snapshotArtifacts(ctx, u, run.Engine, run.ID); err != nil {
 		return err
 	}
 	// A person named a developer's unit, and an issue names its own; only
@@ -120,7 +125,7 @@ func (p *Pipeline) define(ctx context.Context, job db.Job, u db.Unit) error {
 	if err := p.Store.Q.UpdateUnitDetails(ctx, db.UpdateUnitDetailsParams{Title: title, Kind: kind, Summary: summary, Now: store.Now(), ID: u.ID}); err != nil {
 		return err
 	}
-	_, err = p.transition(ctx, u, domain.StateDefinitionReview, "claude", "requirement drafted")
+	_, err = p.transition(ctx, u, domain.StateDefinitionReview, run.Engine, "requirement drafted")
 	return err
 }
 
@@ -145,6 +150,11 @@ func (p *Pipeline) plan(ctx context.Context, job db.Job, u db.Unit) error {
 		if prev, err := p.Store.Q.LastSessionRun(ctx, db.LastSessionRunParams{UnitID: store.NullString(u.ID), Kind: "plan"}); err == nil {
 			req.Resume = &prev
 		}
+		initial := data
+		initial.Revision = ""
+		if req.Background, _, err = prompts.Render("plan", initial); err != nil {
+			return err
+		}
 	}
 	if req.Prompt, req.PromptVersion, err = prompts.Render("plan", data); err != nil {
 		return err
@@ -163,16 +173,16 @@ func (p *Pipeline) plan(ctx context.Context, job db.Job, u db.Unit) error {
 	if err := json.Unmarshal([]byte(run.Result), &meta); err != nil {
 		return fmt.Errorf("the plan run returned no usable structured output: %w", err)
 	}
-	if _, err := p.snapshotDoc(ctx, u, DocSpec, run.Result, run.ID); err != nil {
+	if _, err := p.snapshotDoc(ctx, u, DocSpec, run.Result, run); err != nil {
 		return err
 	}
-	if err := p.snapshotArtifacts(ctx, u, "claude", run.ID); err != nil {
+	if err := p.snapshotArtifacts(ctx, u, run.Engine, run.ID); err != nil {
 		return err
 	}
 	if err := p.markTargets(ctx, u, urs, meta.TargetRepos); err != nil {
 		return err
 	}
-	_, err = p.transition(ctx, u, domain.StateSpecReview, "claude", "specification drafted")
+	_, err = p.transition(ctx, u, domain.StateSpecReview, run.Engine, "specification drafted")
 	return err
 }
 
@@ -211,7 +221,7 @@ func targetsOf(urs []db.ListUnitReposRow) []db.ListUnitReposRow {
 	return out
 }
 
-// develop puts each target checkout on the unit's branch and lets Claude
+// develop puts each target checkout on the unit's branch and lets the agent
 // implement the spec. It commits locally; publish pushes.
 func (p *Pipeline) develop(ctx context.Context, job db.Job, u db.Unit) error {
 	payload := decodePayload[developPayload](job)
@@ -273,6 +283,11 @@ func (p *Pipeline) develop(ctx context.Context, job db.Job, u db.Unit) error {
 		if prev, err := p.Store.Q.LastSessionRun(ctx, db.LastSessionRunParams{UnitID: store.NullString(u.ID), Kind: "develop"}); err == nil {
 			req.Resume = &prev
 		}
+		initial := data
+		initial.Findings = ""
+		if req.Background, _, err = prompts.Render("develop", initial); err != nil {
+			return err
+		}
 	}
 	if req.Prompt, req.PromptVersion, err = prompts.Render("develop", data); err != nil {
 		return err
@@ -292,7 +307,7 @@ func (p *Pipeline) develop(ctx context.Context, job db.Job, u db.Unit) error {
 	if out.Status != "succeeded" {
 		return p.runFailed(ctx, u, run, out)
 	}
-	if u, err = p.transition(ctx, u, domain.StatePublishing, "claude", "implementation committed"); err != nil {
+	if u, err = p.transition(ctx, u, domain.StatePublishing, run.Engine, "implementation committed"); err != nil {
 		return err
 	}
 	return p.enqueue(ctx, JobPublish, u, nil)

@@ -180,7 +180,7 @@ func (p *Pipeline) writeReleaseNotes(ctx context.Context, u db.Unit, merged []db
 	if out.Status != "succeeded" || strings.TrimSpace(run.Result) == "" {
 		return fmt.Errorf("release notes run %s: %s", out.Status, out.Reason)
 	}
-	_, err = p.saveDoc(ctx, u, DocReleaseNotes, strings.TrimSpace(run.Result)+"\n", "{}", "claude", run.ID)
+	_, err = p.saveDoc(ctx, u, DocReleaseNotes, strings.TrimSpace(run.Result)+"\n", "{}", run.Engine, run.ID)
 	return err
 }
 

@@ -18,12 +18,18 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// Input is the JSON a PreToolUse hook receives on stdin.
+// Input is the JSON the tool guard and Codex lifecycle hooks receive on stdin.
 type Input struct {
-	HookEventName string `json:"hook_event_name"`
-	ToolName      string `json:"tool_name"`
-	ToolInput     struct {
+	HookEventName        string `json:"hook_event_name"`
+	ToolName             string `json:"tool_name"`
+	ToolUseID            string `json:"tool_use_id"`
+	AgentID              string `json:"agent_id"`
+	AgentType            string `json:"agent_type"`
+	Model                string `json:"model"`
+	LastAssistantMessage string `json:"last_assistant_message"`
+	ToolInput            struct {
 		Command string `json:"command"`
+		Target  string `json:"target"`
 	} `json:"tool_input"`
 	Cwd            string `json:"cwd"`
 	PermissionMode string `json:"permission_mode"`

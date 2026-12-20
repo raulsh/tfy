@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs tfy against fake claude and gh executables (the pipeline test
+# Runs tfy against fake claude, codex and gh executables (the pipeline test
 # helpers) and a local "GitHub" remote: the whole pipeline works, instantly
 # and for free. For UI work and demos; nothing leaves the machine.
 set -euo pipefail
@@ -16,7 +16,7 @@ go test -c -o "$DEMO/fakes" ./internal/pipeline
 # Queue reviewer verdicts with: echo request_changes > $DEMO/control/verdicts
 FAKE_DELAY=${FAKE_DELAY:-4s}
 mkdir -p "$DEMO/control"
-for tool in claude gh slk; do
+for tool in claude codex gh slk; do
 	printf '#!/bin/sh\nFAKE_TOOL=%s FAKE_DELAY=%s FAKE_CONTROL=%s exec "%s" "$@"\n' "$tool" "$FAKE_DELAY" "$DEMO/control" "$DEMO/fakes" > "$DEMO/fake-$tool"
 	chmod +x "$DEMO/fake-$tool"
 done
@@ -86,6 +86,8 @@ HTML
 go build -o "$DEMO/tfy" ./cmd/tfy
 
 export TFY_HOME="$DEMO/home"
+export TFY_CODEX_BIN="$DEMO/fake-codex"
+export CODEX_HOME="$DEMO/codex"
 export TFY_CLAUDE_BIN="$DEMO/fake-claude"
 export TFY_GH_BIN="$DEMO/fake-gh"
 # Slack channel histories are read from $DEMO/control/slack/<channel id>.json.

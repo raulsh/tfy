@@ -11,6 +11,39 @@ import (
 	"time"
 )
 
+const handoffMessages = `-- name: HandoffMessages :many
+SELECT CAST(substr(json_extract(b.value, '$.text'), 1, 1500) AS TEXT) AS message
+FROM run_events e, json_each(e.payload, '$.message.content') b
+WHERE e.run_id = ?1 AND e.type = 'assistant'
+ AND json_extract(e.payload, '$.parent_tool_use_id') IS NULL
+ AND b.type = 'object' AND json_extract(b.value, '$.type') = 'text'
+ORDER BY e.seq DESC, b.key DESC LIMIT 6
+`
+
+// Only visible assistant text, never thinking, tool input or command output.
+func (q *Queries) HandoffMessages(ctx context.Context, runID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, handoffMessages, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var message string
+		if err := rows.Scan(&message); err != nil {
+			return nil, err
+		}
+		items = append(items, message)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertRunEvent = `-- name: InsertRunEvent :exec
 INSERT INTO run_events (run_id, seq, at, type, subtype, tool, summary, payload)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)

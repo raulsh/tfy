@@ -396,14 +396,21 @@ func (p *Pipeline) runSettings(req runRequest, cp claudeProject, profile claude.
 	if !p.Config.CommitAttribution && !cp.RepoAttribution {
 		settings.Attribution = &claude.Attribution{}
 	}
-	if (profile.Name == "develop" || profile.Name == "merge") && len(req.Trusted) > 0 {
+	if command := p.stopCommand(req); command != "" {
+		settings.AddHook("Stop", "", claude.Hook{Type: "command", Command: command, Timeout: 30})
+	}
+	return settings
+}
+
+func (p *Pipeline) stopCommand(req runRequest) string {
+	if (req.Kind == "develop" || req.Kind == "merge") && len(req.Trusted) > 0 {
 		args := []string{"hook-stop"}
 		for _, dir := range req.Trusted {
 			args = append(args, "--dir", filepath.Join(req.Unit.WorkspacePath, dir))
 		}
-		settings.AddHook("Stop", "", claude.Hook{Type: "command", Command: p.hookCommand(args...), Timeout: 30})
+		return p.hookCommand(args...)
 	}
-	return settings
+	return ""
 }
 
 // conventionPaths are the files and folders that make up a repository's

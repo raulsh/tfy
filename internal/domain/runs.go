@@ -16,8 +16,12 @@ var UnitRunKinds = []string{"define", "plan", "develop", "review", "merge", "rel
 // RunKinds are every kind of run: triage, then a unit's.
 var RunKinds = append([]string{"triage"}, UnitRunKinds...)
 
-// Efforts are the CLI's effort levels.
+// Efforts are Claude Code's effort levels.
 var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
+
+// Accept all known effort levels on disk. Settings are then checked against
+// the CLI of the selected or inherited account.
+var allEfforts = append(slices.Clone(Efforts), "ultra")
 
 // A model is a CLI alias (opus) or a full name (claude-opus-5-5, opus[1m],
 // or a provider's id with dots and colons). It never starts with a dash,
@@ -60,8 +64,8 @@ func (o RunOverrides) normalize(kinds []string) (RunOverrides, error) {
 		if v.Model != "" && !modelName.MatchString(v.Model) {
 			return nil, fmt.Errorf("%s: %q is not a model name", kind, v.Model)
 		}
-		if v.Effort != "" && !slices.Contains(Efforts, v.Effort) {
-			return nil, fmt.Errorf("%s: effort is one of %s, not %q", kind, strings.Join(Efforts, ", "), v.Effort)
+		if v.Effort != "" && !slices.Contains(allEfforts, v.Effort) {
+			return nil, fmt.Errorf("%s: effort is one of %s, not %q", kind, strings.Join(allEfforts, ", "), v.Effort)
 		}
 		out[kind] = v
 	}

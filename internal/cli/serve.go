@@ -201,7 +201,7 @@ func runServe(ctx context.Context, o serveOpts) error {
 
 	log.Info("shutting down")
 	_ = app.ShutdownWithTimeout(5 * time.Second)
-	// Running Claude sessions are interrupted (SIGINT) and recorded; jobs
+	// Running agent sessions are interrupted (SIGINT) and recorded; jobs
 	// with side effects are reconciled at the next start.
 	stopWork()
 	select {

@@ -140,7 +140,7 @@ func (p *Pipeline) Recover(ctx context.Context) error {
 		return err
 	}
 	for _, r := range runs {
-		if r.Pid > 0 && isClaude(int(r.Pid)) {
+		if r.Pid > 0 && isAgent(int(r.Pid), r.Engine) {
 			_ = syscall.Kill(-int(r.Pid), syscall.SIGKILL)
 			p.Log.Warn("killed a run left over from the last process", "run", r.ID, "pid", r.Pid)
 		}
@@ -172,12 +172,15 @@ func (p *Pipeline) Recover(ctx context.Context) error {
 	return nil
 }
 
-// isClaude checks a pid still belongs to a claude process, so a recycled pid
+// isAgent checks a pid still belongs to a run of this CLI, so a recycled pid
 // is never killed.
-func isClaude(pid int) bool {
+func isAgent(pid int, engine string) bool {
 	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
 	if err != nil {
 		return false
+	}
+	if engine == domain.CLICodex {
+		return strings.Contains(string(b), "codex") && strings.Contains(string(b), "\x00exec\x00") && strings.Contains(string(b), "\x00--ignore-user-config\x00")
 	}
 	return strings.Contains(string(b), "claude")
 }

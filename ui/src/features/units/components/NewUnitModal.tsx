@@ -47,7 +47,7 @@ export function NewUnitModal({
 			destroyOnHidden
 		>
 			<p className="muted" style={{ marginTop: 0 }}>
-				Describe what you want. Claude drafts the requirement first; nothing touches code until you approve a spec.
+				Describe what you want. The agent drafts the requirement first; nothing touches code until you approve a spec.
 			</p>
 			<Form<NewUnit>
 				form={form}
@@ -73,7 +73,7 @@ export function NewUnitModal({
 				<Form.Item
 					name="issue"
 					label="GitHub issue"
-					extra="Optional. Claude reads the issue, the title and kind come from it, and merging the pull requests closes it."
+					extra="Optional. The agent reads the issue, the title and kind come from it, and merging the pull requests closes it."
 				>
 					<IssuePicker
 						projectId={projectIdValue}
@@ -104,7 +104,7 @@ export function NewUnitModal({
 				<Form.Item name="description" label="Description">
 					<Input.TextArea
 						autoSize={{ minRows: 5, maxRows: 14 }}
-						placeholder="What is wrong or missing, who is affected, anything Claude should know."
+						placeholder="What is wrong or missing, who is affected, anything the agent should know."
 					/>
 				</Form.Item>
 				<RunOverridesField projectId={projectIdValue} />

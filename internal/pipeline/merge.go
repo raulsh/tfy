@@ -129,7 +129,7 @@ func (p *Pipeline) merge(ctx context.Context, job db.Job, u db.Unit) error {
 				o.notes = []string{"You returned update, but no open pull request's checkout has changed. Commit the update, or decide something else."}
 				break
 			}
-			if u, err = p.transition(ctx, u, domain.StatePublishing, "claude", "the merge run updated "+repoNames(changed)); err != nil {
+			if u, err = p.transition(ctx, u, domain.StatePublishing, "system", "the merge run updated "+repoNames(changed)); err != nil {
 				return err
 			}
 			return p.enqueue(ctx, JobPublish, u, nil)
@@ -196,11 +196,19 @@ func (p *Pipeline) decideMerge(ctx context.Context, u db.Unit, urs []db.ListUnit
 	// Within one merge the run keeps its session, and with it what it
 	// found out so far.
 	if u.MergeRound > 0 {
+		data.Continue = true
 		if prev, err := p.Store.Q.LastSessionRun(ctx, db.LastSessionRunParams{UnitID: store.NullString(u.ID), Kind: "merge"}); err == nil {
-			req.Resume, data.Continue = &prev, true
+			req.Resume = &prev
 		}
 	}
 	var err error
+	if data.Continue {
+		initial := data
+		initial.Continue = false
+		if req.Background, _, err = prompts.Render("merge", initial); err != nil {
+			return u, nil, err
+		}
+	}
 	if req.Prompt, req.PromptVersion, err = prompts.Render("merge", data); err != nil {
 		return u, nil, err
 	}
@@ -225,7 +233,7 @@ func (p *Pipeline) decideMerge(ctx context.Context, u db.Unit, urs []db.ListUnit
 	if err := p.Store.Q.SetUnitMergeRound(ctx, db.SetUnitMergeRoundParams{MergeRound: u.MergeRound, Now: store.Now(), ID: u.ID}); err != nil {
 		return u, nil, err
 	}
-	p.activity(ctx, u.ID, "claude", "merge", describeDecision(d), map[string]string{"run_id": run.ID})
+	p.activity(ctx, u.ID, run.Engine, "merge", describeDecision(d), map[string]string{"run_id": run.ID})
 	return u, &d, nil
 }
 

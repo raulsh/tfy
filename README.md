@@ -1,6 +1,6 @@
 # tfy (thefactory)
 
-tfy, short for thefactory, takes a **unit** of work (a feature, bug fix, improvement or chore) from an idea to a merged pull request. Every step is carried out by [Claude Code](https://claude.com/claude-code), running headless on your machine.
+tfy, short for thefactory, takes a **unit** of work (a feature, bug fix, improvement or chore) from an idea to a merged pull request. Choose [Claude Code](https://claude.com/claude-code) or [Codex CLI](https://developers.openai.com/codex/noninteractive/) for each stage. Both run headless on your machine.
 
 ```
  feedback ─▶ definition ─▶ planning ─▶ executing ─────────────────▶ release
@@ -9,12 +9,12 @@ tfy, short for thefactory, takes a **unit** of work (a feature, bug fix, improve
                             criteria
 ```
 
-- **Definition.** Claude writes the requirement: what is needed, and why. You edit it, or ask for a revision, then mark it ready.
-- **Planning.** Claude reads the linked repositories and writes a spec with numbered acceptance criteria. You approve it.
-- **Executing.** Claude implements the spec in isolated checkouts and commits locally. tfy pushes the branches and opens the pull requests, across as many repositories as the spec touches.
-- **Review.** A reviewer run checks each acceptance criterion against the diff. If any criterion is unmet or a finding blocks, the work goes back to development automatically, for a limited number of rounds. Once the pull requests are open you can **Request changes** yourself, even after the review approved. Claude makes them as your request, beyond the spec if need be, and the next review counts them as asked for. **Back to merge** undoes a review you asked for by mistake, as long as the pull requests haven't changed since the approval.
+- **Definition.** The agent writes the requirement: what is needed, and why. You edit it, or ask for a revision, then mark it ready.
+- **Planning.** The agent reads the linked repositories and writes a spec with numbered acceptance criteria. You approve it.
+- **Executing.** The agent implements the spec in isolated checkouts and commits locally. tfy pushes the branches and opens the pull requests, across as many repositories as the spec touches.
+- **Review.** A reviewer run checks each acceptance criterion against the diff. If any criterion is unmet or a finding blocks, the work goes back to development automatically, for a limited number of rounds. Once the pull requests are open you can **Request changes** yourself, even after the review approved. The agent makes them as your request, beyond the spec if need be, and the next review counts them as asked for. **Back to merge** undoes a review you asked for by mistake, as long as the pull requests haven't changed since the approval.
 - **Merge.** You merge from the UI, and a merge run takes it from there: it decides the order, and tfy checks each pull request before merging it (unchanged since the review, green, no conflicts). You can also merge on GitHub; tfy notices. If GitHub's rules for the base branch refuse the merge, for example because it needs an approval, tfy hands the unit back to you. You can then tick **Merge as an administrator** to bypass the rules (`gh pr merge --admin`) for that merge only.
-- **Release.** Claude writes release notes for users, and tfy follows CI on each merge commit. If CI fails, it offers a follow-up bugfix unit.
+- **Release.** The agent writes release notes for users, and tfy follows CI on each merge commit. If CI fails, it offers a follow-up bugfix unit.
 - **Feedback.** Units can also start from Slack. tfy polls your channels through `slk` and triages every new message:
   - actionable ones become **proposals** for you to accept;
   - messages about tracked work are attached to it;
@@ -26,7 +26,7 @@ It runs locally. `tfy serve` is the backend and serves the UI on `127.0.0.1`; `t
 
 ## Requirements
 
-- [Claude Code](https://claude.com/claude-code) 2.1+, signed in (`claude auth login`), or accounts with their own token, key or Bedrock profile (see [Accounts](#accounts))
+- At least one of Claude Code 2.1+ or Codex CLI (tested with 0.178.0 on Linux). Install both to mix them within a unit. See [Accounts](#accounts) for sign-in options.
 - [GitHub CLI](https://cli.github.com), signed in (`gh auth login`)
 - git
 - [slk](https://github.com/raulsh/slk), signed in (`slk configure`); optional, needed only for Slack feedback intake
@@ -52,7 +52,7 @@ From source, `make install` builds the UI and the binary into `~/.local/bin`.
 
 ```sh
 tfy init         # creates ~/.tfy (moves ~/.thefactory there, if you used the old name)
-tfy doctor       # checks claude, gh, git, slk
+tfy doctor       # checks claude, codex, gh, git, slk
 tfy serve --open # prints a link with a token, and opens it
 ```
 
@@ -63,21 +63,24 @@ tfy serve --open # prints a link with a token, and opens it
    - approve the spec;
    - merge once the review approves.
 
-To try the whole pipeline without spending tokens or touching GitHub, run `make demo`. It serves on port 7430 against fake `claude` and `gh` and a local "GitHub". Link `acme/app` to a project to start.
+To try the whole pipeline without spending tokens or touching GitHub, run `make demo`. It serves on port 7430 against fake `claude`, `codex` and `gh` and a local "GitHub". Link `acme/app` to a project to start.
 
 ## Accounts
 
-Runs sign in with **accounts**, set up in Settings → Accounts: more than one subscription to spread usage, or Amazon Bedrock. On a new install there is one, *this machine's Claude login*: the `claude` login and the provider its settings choose, as before.
+The initial account uses this machine's Claude login. To mix CLIs, open **Settings → Accounts → Add account**, choose a CLI and give the account a name.
 
-- **Subscription token:** run `claude setup-token` with that subscription, and paste the token into tfy. Serving tfy on your network? Run `tfy account secret <id>` on the server instead: a token typed in the browser crosses the network in plain HTTP.
-- **Amazon Bedrock:** a region, and an AWS profile or a Bedrock API key. A profile allowed only `bedrock:InvokeModel*` is safest. Each model alias (opus, sonnet, haiku, fable) can map to a Bedrock model; fable refuses there, so map it to Opus.
-- **API key.**
+- **Codex** uses the server's `codex login` or an OpenAI API key. Each API key account gets a separate session directory under `~/.tfy/codex/<id>`. For machine login, tfy uses the server's `CODEX_HOME` or `~/.codex`. Use a home without `hooks.json` because Codex can load those hooks even when it ignores user configuration.
+- **Claude Code** uses the machine login, a subscription token from `claude setup-token`, an Anthropic API key or Amazon Bedrock. For Bedrock, choose a region and supply an AWS profile or Bedrock API key. You can map each Claude alias to a Bedrock model ID.
 
-Secrets stay in `~/.tfy/accounts`, readable by you alone, never in the database or in the API's answers. Runs get their account's credentials, and nothing else: an inherited `ANTHROPIC_API_KEY` or the provider in your Claude Code settings cannot sign a token account in elsewhere. The agent's shell commands, and the tests they start, see no model credentials at all.
+tfy stores account secrets under `~/.tfy/accounts` with owner-only access. Use localhost when entering secrets. To replace an existing secret on the server, use `tfy account secret <id>`. **Test** checks local sign-in or key configuration. **Send a prompt** makes a model request and consumes quota.
 
-**Which account runs what.** A list of accounts, in order of preference, plus per stage an account, model and effort level: globally under Settings → Run stages, and per project in its Accounts tab, which wins. A unit can override any stage too, when it is created or later from its page (Details → Accounts and models), from its next run on. A stage without an account runs on the first one in the list, and the config file still sets each stage's budget and time limit.
+In **Settings → Run stages**, add the accounts to the ordered list. Select the CLI and account together in each stage's dropdown. For example, choose Claude Code for planning, Codex for development, then Claude Code for review. An empty stage uses the first account. A project's **Accounts** tab can override the global choices. A unit's **Details → Accounts and models** takes precedence from its next run. A Codex-only installation should make a Codex account the first one.
 
-**Usage limits.** When an account reaches its limit, tfy pauses it until its reset and the run carries on with the next account in the list, in the same session if it had got anywhere. A session does not move between providers, say a subscription and Bedrock: there the run starts over, told that some of the work may be done. When every account is limited, the unit waits, and work resumes as soon as one frees up. **Resume now** on an account, or **Retry** on a unit, tries again at once.
+A blank Codex model or effort uses the CLI default. The configuration file's models, efforts and dollar budgets apply to Claude Code. Both CLIs use the stage timeouts. Codex reports tokens but no dollar amount, so its runs are excluded from spend totals. Override the executable with `codex_bin` or `TFY_CODEX_BIN`.
+
+**Context between steps.** Both agents work in the unit's workspace and use the current documents and checkouts. Revisions, later development and merge rounds, and interrupted work at a usage limit can fork a compatible session. When the CLI changes or a session cannot transfer between accounts, tfy starts fresh and sends the task with recent unit feedback, visible assistant text and the previous result. The handoff is bounded and appears in unit activity. It excludes raw tool calls, command output and private reasoning. Triage and separate issue checks use only their own inputs.
+
+**Usage limits.** tfy pauses the limited account and tries the next listed account using the same CLI. If all are limited, the unit waits. **Resume now** on an account or **Retry** on a unit tries again immediately.
 
 A limit on one model, such as Fable's weekly allowance, or a model the plan needs usage credits for, blocks that model alone on the account: its runs of other models go on. When no account can run a stage's model, the unit stops and says so; **Change model** on it picks another model, account or effort for that stage of the unit, and retries.
 
@@ -92,7 +95,9 @@ Projects want consistency: how commits are written, how pull requests are opened
   - the pull request template, `.github/pull_request_template.md`.
 - **Across a project**, for rules its repositories share: the project's Conventions tab in tfy.
 
-Before every run, tfy writes the unit workspace's `CLAUDE.md`, which holds the project's conventions and imports each checkout's `CLAUDE.md` and always-on rules, and its `.claude/settings.json`, with the repositories' hooks and attribution. Claude Code does the rest itself: path-scoped rules, nested `CLAUDE.md` files and imports. Claude writes the commit messages and the pull request title and description following those conventions; tfy only pushes and opens the pull request with them. Branch names follow the project's template (Pipeline tab, `tfy/u{seq}-{slug}` by default).
+Before each Claude run, tfy writes the unit workspace's `CLAUDE.md`, which holds the project's conventions and imports each checkout's `CLAUDE.md` and always-on rules, and its `.claude/settings.json`, with the repositories' hooks and attribution. Claude Code does the rest itself: path-scoped rules, nested `CLAUDE.md` files and imports. The agent writes the commit messages and the pull request title and description following those conventions; tfy only pushes and opens the pull request with them. Branch names follow the project's template (Pipeline tab, `tfy/u{seq}-{slug}` by default).
+
+For Codex, tfy writes a workspace `AGENTS.md` with project conventions and each checkout's first available instructions from `AGENTS.override.md`, `AGENTS.md`, `CLAUDE.md` or `.claude/CLAUDE.md`. Claude-specific hooks and path-scoped rules apply to Claude runs.
 
 Hooks run outside the permission system, so tfy only takes them from the default branch, the reviewed version. It leaves a repository's hooks out of a run when that checkout's `.claude/hooks` differs from the default branch, and says so in the unit's activity.
 
@@ -117,21 +122,21 @@ tfy carries out each decision and tells the run what happened, until everything 
 
 A unit can be linked to GitHub issues: create it from one (New unit → GitHub issue, or paste a link), or link it on the unit page.
 
-- **Claude reads them.** The define run gets each issue and its comments, fenced as information rather than instructions. Every later run finds the full text in the workspace's `docs/issues/`. Agents have no GitHub access, so tfy reads the issues with your `gh`.
-- **GitHub links and closes them itself.** Each pull request references the unit's issues: `Closes #12`, so merging closes the issue, or `Refs #12` when you switch off *closes on merge* for that issue. tfy doesn't repeat a reference Claude already wrote. For an issue that must stay open, it turns Claude's `Fixes #12` into `addresses #12`.
-- **tfy can suggest how an issue could say more.** **Suggest improvements** weighs the issue against what tfy has gathered: the Slack reports behind the unit, the requirement and spec, the pull requests and the release notes. Claude answers either "nothing to add", or a comment and, when the issue is unclear, a better title and description. You edit the suggestion and post it with your account, or dismiss it.
+- **The agent reads them.** The define run gets each issue and its comments, fenced as information rather than instructions. Every later run finds the full text in the workspace's `docs/issues/`. Agents have no GitHub access, so tfy reads the issues with your `gh`.
+- **GitHub links and closes them itself.** Each pull request references the unit's issues: `Closes #12`, so merging closes the issue, or `Refs #12` when you switch off *closes on merge* for that issue. tfy doesn't repeat a reference the agent already wrote. For an issue that must stay open, it turns the agent's `Fixes #12` into `addresses #12`.
+- **tfy can suggest how an issue could say more.** **Suggest improvements** weighs the issue against what tfy has gathered: the Slack reports behind the unit, the requirement and spec, the pull requests and the release notes. The agent answers either "nothing to add", or a comment and, when the issue is unclear, a better title and description. You edit the suggestion and post it with your account, or dismiss it.
   - For public repositories the check leaves out who said what in Slack, and anything internal.
   - An edit is refused if the issue changed on GitHub after the check read it.
   - The Pipeline tab can run the check automatically once a requirement is marked ready. It still posts nothing on its own.
 
 ## How agents are kept in their lane
 
-Each Claude run gets only what its stage needs, and several layers stop it from publishing on its own:
+Only tfy publishes changes.
 
 - **Isolated checkouts.** Every unit works in its own `git clone --local` checkouts, **with no remote**. Only tfy pushes and opens pull requests, using your credentials.
 - **No publishing credentials.** Runs start from a scrubbed environment: no `GH_TOKEN`, no SSH agent, an empty `gh` configuration, and a gitconfig with no credential helper. The CLI gets its account's credentials, which the agent's shell commands start without.
 - **A guard hook.** Every shell command passes through `tfy hook-guard`, which parses it and blocks pushes, remote and credential changes, and `gh`. It catches `git -C`, `sh -c`, `eval`, wrappers, and command substitutions. If the guard fails to run, the run is aborted, because the CLI itself would fail open.
-- **Isolated settings.** A unit's runs load only the workspace as a Claude Code project (`--setting-sources project`), whose settings tfy rewrites before every run; user settings, MCP servers (strict, none) and anything an agent left in the workspace's `.claude` stay out. Each run has an explicit tool list and a permission mode per stage:
+- **Claude Code settings.** Claude runs load only the workspace as a Claude Code project (`--setting-sources project`), whose settings tfy rewrites before every run; user settings, MCP servers (strict, none) and anything an agent left in the workspace's `.claude` stay out. Each run has an explicit tool list and a permission mode per stage:
 
   | Stage | Mode | Access |
   |---|---|---|
@@ -140,10 +145,12 @@ Each Claude run gets only what its stage needs, and several layers stop it from 
   | develop | `auto` | the checkouts |
   | review, retrospective | `dontAsk` | read-only commands |
 
+- **Codex settings.** tfy disables external tools, user configuration and shell networking. Builds need locally available dependencies. Define and plan can write only under `docs/`. Develop and merge can edit the workspace and commit locally. Review and learn have read-only access. Triage, issue checks and release notes run without shell access. The monitor checks emitted commands and file edits against a private journal of guard decisions.
+- **Sub-agents.** Claude Code and Codex can delegate during Define, Plan, Develop, Review, Merge and Learn. The unit's **Sub-agents** switch defaults to on and takes effect at the next run. Open **Agents** for live activity or expand a run for its history. Codex can launch several children in parallel. Only the parent can delegate, and each child inherits the stage sandbox and guard. tfy fails a Codex stage if a child fails or finishes without a confirmed stop. A reported child usage limit follows the same account recovery path as a parent limit.
 - **Two human gates.** No code is written until you approve a spec, and nothing merges until you do.
 - **Local server.** It binds to 127.0.0.1 unless you choose another `host`, checks `Host` (against DNS rebinding) and `Origin`, and requires a per-install token. Served to the network, it admits IP addresses and this machine's name as `Host`, and talks plain HTTP: the printed link is the only key, so use it only on networks you trust.
 
-`docs/spike.md` records how the Claude Code CLI behaved when all of this was checked.
+`docs/spike.md` records how both CLIs behaved when all of this was checked.
 
 ## Development
 
@@ -151,6 +158,7 @@ Each Claude run gets only what its stage needs, and several layers stop it from 
 make dev    # Go server with --dev on :7420, plus Vite on :5174 with hot reload
 make test   # go test -race, tsc, biome
 make demo   # full pipeline on fakes
+TFY_REAL_CODEX=1 go test -count=1 ./internal/codex  # installed CLI against a local mock API
 ```
 
 To release, push a tag: `git tag v0.1.0 && git push origin v0.1.0`. The release workflow runs the tests, then GoReleaser (`.goreleaser.yaml`) builds the binaries and `.deb` packages and publishes them with a changelog. `goreleaser release --snapshot --clean` builds the same locally, into `dist/`.
@@ -158,6 +166,7 @@ To release, push a tag: `git tag v0.1.0 && git push origin v0.1.0`. The release 
 | Path | What it holds |
 |---|---|
 | `cmd/tfy` | Entry point. |
+| `internal/codex` | Runs `codex exec`, applies stage permissions and translates JSON events into run history. |
 | `internal/claude` | Runs `claude -p`: args, isolated env, stream parser, and a safety monitor that aborts on guard failures, the wrong permission mode, or pushes. |
 | `internal/guard` | The PreToolUse guard: a shell parser plus rules. |
 | `internal/pipeline` | Every stage (triage, define, plan, develop, publish, review, merge, release), managed clones and checkouts, the pollers, and restart recovery. |

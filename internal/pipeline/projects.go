@@ -32,7 +32,7 @@ func (p *Pipeline) CreateProject(ctx context.Context, in ProjectInput) (db.Proje
 	}
 	settings := domain.DefaultProjectSettings()
 	if in.Settings != nil {
-		runs, err := p.checkRunSettings(ctx, in.Settings.Runs, p.GlobalRunSettings(ctx).Accounts)
+		runs, err := p.checkRunSettings(ctx, in.Settings.Runs, p.GlobalRunSettings(ctx))
 		if err != nil {
 			return db.Project{}, err
 		}
@@ -71,7 +71,7 @@ func (p *Pipeline) UpdateProject(ctx context.Context, id string, in ProjectInput
 	}
 	settings := domain.ParseProjectSettings(cur.Settings)
 	if in.Settings != nil {
-		runs, err := p.checkRunSettings(ctx, in.Settings.Runs, p.GlobalRunSettings(ctx).Accounts)
+		runs, err := p.checkRunSettings(ctx, in.Settings.Runs, p.GlobalRunSettings(ctx))
 		if err != nil {
 			return cur, err
 		}

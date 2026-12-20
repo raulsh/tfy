@@ -156,3 +156,29 @@ func TestModelBlocks(t *testing.T) {
 		t.Errorf("ModelFamily(Opus[1m]) = %q", f)
 	}
 }
+
+func TestCodexResolution(t *testing.T) {
+	a := Account{ID: "c", Name: "Codex", CLI: CLICodex, Kind: AccountMachine}
+	if err := a.Validate(false); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{AccountAPIKey, AccountToken, AccountBedrock} {
+		other := a
+		other.Kind = kind
+		if err := other.Validate(kind != AccountAPIKey); err == nil {
+			t.Errorf("accepted %s account", kind)
+		}
+	}
+	global := RunSettings{Accounts: []string{"c", "m", "k"}, Stages: RunOverrides{"develop": {Account: "m", Model: "opus", Effort: "high"}}}
+	accounts := []Account{a, {ID: "m", CLI: CLIClaude}, {ID: "k", CLI: CLICodex}}
+	for _, tc := range []struct{ model, effort string }{{"", ""}, {"gpt-6-luna", "ultra"}} {
+		o := RunOverrides{"develop": {Account: "c", Model: tc.model, Effort: tc.effort}}
+		as, err := Resolve("develop", accounts, global, RunSettings{}, o, RunOverride{Model: "sonnet", Effort: "medium"})
+		if err != nil || as.Account.ID != "c" || as.Model != tc.model || as.Effort != tc.effort || !slices.Equal(ids(as.Pool), []string{"c", "k"}) {
+			t.Errorf("assignment %+v, %v", as, err)
+		}
+	}
+	if ModelFits(CLICodex, "opus") || ModelFits(CLIClaude, "gpt-6-luna") {
+		t.Fatal("model crossed CLI boundary")
+	}
+}

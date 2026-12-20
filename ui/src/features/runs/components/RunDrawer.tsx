@@ -14,7 +14,7 @@ import { isRunLive, runStatusLabel, runTone, toneColor } from "@/shared/lib/stat
 import { useCancelRun, useRun } from "../hooks";
 import { EventTimeline } from "./EventTimeline";
 
-// One Claude run: its metrics, its structured result, and its events as a
+// One agent run: its metrics, its structured result, and its events as a
 // live trace.
 export function RunDrawer({ runId, onClose }: { runId?: string; onClose: () => void }) {
 	const names = accountNames(useAccounts().data);
@@ -58,8 +58,10 @@ export function RunDrawer({ runId, onClose }: { runId?: string; onClose: () => v
 								<Chip k="unit" v={`${run.unit_label} ${run.unit_title ?? ""}`} />
 							</Link>
 						)}
-						{run.account_id && <Chip k="account" v={names[run.account_id] ?? run.account_id} />}
-						<Chip k="model" v={run.model || "—"} mono />
+						{run.account_id && (
+							<Chip k="account" v={names[run.account_id] ?? [run.engine, run.account_id].join(" · ")} />
+						)}
+						<Chip k="model" v={run.model || "default"} mono />
 						<Chip k="effort" v={run.effort || "—"} mono />
 						<Chip k="mode" v={run.permission_mode || "—"} mono />
 						{run.session_id && <Chip k="session" v={run.session_id.slice(0, 8)} mono title={run.session_id} />}
@@ -80,7 +82,7 @@ export function RunDrawer({ runId, onClose }: { runId?: string; onClose: () => v
 				live && (
 					<Popconfirm
 						title="Cancel this run?"
-						description="Claude is interrupted; the unit waits for you to retry."
+						description="The run stops and the unit waits for you to retry."
 						okText="Cancel run"
 						okButtonProps={{ danger: true }}
 						onConfirm={() =>
@@ -106,8 +108,14 @@ export function RunDrawer({ runId, onClose }: { runId?: string; onClose: () => v
 						<Metric label="Duration" value={duration(run.duration_ms)} />
 						<Metric
 							label="Cost"
-							value={usd(run.cost_usd)}
-							hint={run.parent_run_id ? `session total ${usd(run.cost_total_usd)}` : undefined}
+							value={run.engine === "codex" ? "—" : usd(run.cost_usd)}
+							hint={
+								run.engine === "codex"
+									? "Not reported"
+									: run.parent_run_id
+										? `session total ${usd(run.cost_total_usd)}`
+										: undefined
+							}
 						/>
 						<Metric label="Turns" value={run.turns || "—"} />
 						<Metric
@@ -124,7 +132,12 @@ export function RunDrawer({ runId, onClose }: { runId?: string; onClose: () => v
 						</Card>
 					)}
 					<Card title={live ? "Events (live)" : "Events"} padded={false}>
-						<EventTimeline events={stream.events} live={live} resumedFrom={run.parent_run_id || undefined} />
+						<EventTimeline
+							engine={run.engine}
+							events={stream.events}
+							live={live}
+							resumedFrom={run.parent_run_id || undefined}
+						/>
 					</Card>
 					{run.result != null && !live && (
 						<Card title="Result">

@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -13,26 +13,29 @@ import (
 )
 
 func newHookGuardCmd() *cobra.Command {
-	var stage string
+	var stage, codexLog string
+	var subagents bool
 	cmd := &cobra.Command{
 		Use:    "hook-guard",
 		Short:  "PreToolUse hook that keeps agents from publishing (internal)",
 		Hidden: true,
 		Args:   cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			code := runHookGuard(os.Stdin, os.Stderr)
+			code := runHookGuard(cmd.InOrStdin(), cmd.ErrOrStderr(), stage, codexLog, subagents)
 			// The marker tells the run's monitor this response is the
 			// guard's; Claude Code does not show a PreToolUse hook's stdout
 			// to the model.
-			fmt.Fprintln(os.Stdout, claude.GuardMarker)
+			if codexLog == "" {
+				fmt.Fprintln(cmd.OutOrStdout(), claude.GuardMarker)
+			}
 			if code != 0 {
 				return exitCode(code)
 			}
 			return nil
 		},
 	}
-	// The stage is recorded in the hook command line for readability of run
-	// logs; the rules are the same for every stage today.
+	cmd.Flags().BoolVar(&subagents, "codex-subagents", false, "allow Codex delegation and record child hooks")
+	cmd.Flags().StringVar(&codexLog, "codex-log", "", "private log of Codex hook decisions")
 	cmd.Flags().StringVar(&stage, "stage", "", "run kind the hook guards")
 	return cmd
 }
@@ -40,7 +43,7 @@ func newHookGuardCmd() *cobra.Command {
 // runHookGuard implements the hook protocol: exit 0 allows the tool call,
 // exit 2 blocks it and feeds stderr back to the agent. It fails closed: any
 // problem reading the input, or a panic, blocks the call.
-func runHookGuard(in io.Reader, errw io.Writer) (code int) {
+func runHookGuard(in io.Reader, errw io.Writer, stage, codexLog string, subagents bool) (code int) {
 	defer func() {
 		if r := recover(); r != nil {
 			fmt.Fprintf(errw, "tfy guard failed (%v); the command was blocked\n", r)
@@ -57,7 +60,37 @@ func runHookGuard(in io.Reader, errw io.Writer) (code int) {
 		fmt.Fprintln(errw, "tfy guard could not parse the hook input; the command was blocked")
 		return 2
 	}
-	d := guard.Check(input)
+	var d guard.Decision
+	if codexLog != "" {
+		answer := guard.CodexAnswer{Tool: input.ToolName, Event: input.HookEventName, AgentID: input.AgentID, CallID: input.ToolUseID}
+		switch input.HookEventName {
+		case "PreToolUse":
+			d = guard.CheckCodex(stage, input, subagents)
+			answer.Reason = d.Reason
+			if strings.TrimPrefix(input.ToolName, "multi_agent_v1") == "send_input" {
+				answer.Target = input.ToolInput.Target
+			}
+		case "PostToolUse", "SubagentStart", "SubagentStop":
+			if input.AgentID == "" || !subagents {
+				return 0
+			}
+			d.Allow = true
+			if input.HookEventName == "SubagentStart" {
+				answer.Model, answer.AgentType = input.Model, input.AgentType
+			}
+			if input.HookEventName == "SubagentStop" {
+				answer.Report = input.LastAssistantMessage[:min(len(input.LastAssistantMessage), 4096)]
+			}
+		default:
+			return 2
+		}
+		if err := answer.Append(codexLog); err != nil {
+			fmt.Fprintln(errw, "tfy could not record the hook decision")
+			return 2
+		}
+	} else {
+		d = guard.Check(input)
+	}
 	if d.Allow {
 		return 0
 	}

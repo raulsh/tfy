@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/raulsh/tfy/internal/claude"
+	"github.com/raulsh/tfy/internal/codex"
 	"github.com/raulsh/tfy/internal/domain"
 	"github.com/raulsh/tfy/internal/events"
 	"github.com/raulsh/tfy/internal/prompts"
@@ -22,7 +23,7 @@ import (
 	"github.com/raulsh/tfy/internal/store/db"
 )
 
-// runRequest describes one Claude run, for a unit or (triage) a project.
+// runRequest describes one agent run, for a unit or (triage) a project.
 type runRequest struct {
 	Unit db.Unit
 	// ProjectID is for runs without a unit. Cwd is where runs without a
@@ -37,6 +38,8 @@ type runRequest struct {
 	Schema        json.RawMessage
 	// Resume, when set, forks this earlier run's session.
 	Resume *db.Run
+	// Background is the full task for a revision that has no compatible session.
+	Background string
 	// Trusted checkouts (directory names under the workspace) for auto mode.
 	Trusted []string
 }
@@ -58,25 +61,17 @@ func (p *Pipeline) runAgent(ctx context.Context, req runRequest) (db.Run, *claud
 		return db.Run{}, nil, err
 	}
 	orig := req
-	// A session stays with the provider that started it: whether one can
-	// move between providers is not known (docs/spike.md).
-	provider := ""
-	if req.Resume != nil {
-		provider = p.runProvider(ctx, *req.Resume)
-	}
 	continued := false
 	if prev, ok := p.unfinishedLimitedRun(ctx, req); ok {
 		if req, err = continueRun(req, prev); err != nil {
 			return db.Run{}, nil, err
 		}
-		provider = p.runProvider(ctx, prev)
 		continued = true
 	}
 	tried := map[string]bool{}
 	run, out := db.Run{Kind: req.Kind}, (*claude.Outcome)(nil)
 	for {
-		// A request of its own can start over where the session cannot go.
-		next, err := p.nextAccount(ctx, as.Pool, tried, provider, as.Model, orig.Resume == nil)
+		next, err := p.nextAccount(ctx, as.Pool, tried, as.Model)
 		if err != nil {
 			return run, out, err
 		}
@@ -95,9 +90,9 @@ func (p *Pipeline) runAgent(ctx context.Context, req runRequest) (db.Run, *claud
 			}
 			return run, out, nil
 		}
-		if next.moved {
-			req, provider, continued = orig, "", false
-			req.Prompt += "\nAn earlier attempt at this task, with another account, stopped part-way at a usage limit: the workspace may hold some of its work already. Look at what is there before you start, and build on it.\n"
+		attempt, err := p.forAccount(ctx, req, orig, *a)
+		if err != nil {
+			return run, out, err
 		}
 		if (len(tried) > 0 || continued) && req.Unit.ID != "" {
 			p.activity(ctx, req.Unit.ID, "system", "account", fmt.Sprintf("the %s run carries on with %s", req.Kind, a.Name), map[string]string{"account": a.ID})
@@ -107,7 +102,7 @@ func (p *Pipeline) runAgent(ctx context.Context, req runRequest) (db.Run, *claud
 			p.flag(ctx, req.Unit.ID, domain.AttentionNone, "")
 			req.Unit.Attention, orig.Unit.Attention = "", ""
 		}
-		if run, out, err = p.runOnce(ctx, req, as, *a); err != nil || out.Status != claude.StatusRateLimited {
+		if run, out, err = p.runOnce(ctx, attempt, as, *a); err != nil || out.Status != claude.StatusRateLimited {
 			return run, out, err
 		}
 		tried[a.ID] = true
@@ -134,7 +129,6 @@ func (p *Pipeline) runAgent(ctx context.Context, req runRequest) (db.Run, *claud
 			if req, err = continueRun(req, run); err != nil {
 				return run, out, err
 			}
-			provider = claude.Provider(a)
 		}
 	}
 }
@@ -217,19 +211,15 @@ func continueRun(req runRequest, limited db.Run) (runRequest, error) {
 // nextPick is the account a run goes to next.
 type nextPick struct {
 	account *domain.Account
-	// moved means the account cannot resume the session: the run starts
-	// over there.
-	moved bool
 	// With no account: when the first limited one is free again, and those
 	// that cannot run the model at all for now.
 	until   time.Time
 	blocked []domain.Account
 }
 
-// nextAccount picks the pool's first account that is not limited, can run
-// model, and was not tried yet. With a session to carry on (from provider),
-// it must be one that can resume it; failing that, startOver allows another.
-func (p *Pipeline) nextAccount(ctx context.Context, pool []domain.Account, tried map[string]bool, provider, model string, startOver bool) (nextPick, error) {
+// nextAccount honors the stage's account order. An incompatible session
+// can still transfer its context in forAccount.
+func (p *Pipeline) nextAccount(ctx context.Context, pool []domain.Account, tried map[string]bool, model string) (nextPick, error) {
 	accounts, err := p.accounts(ctx)
 	if err != nil {
 		return nextPick{}, err
@@ -238,58 +228,27 @@ func (p *Pipeline) nextAccount(ctx context.Context, pool []domain.Account, tried
 	for _, a := range accounts {
 		fresh[a.ID] = a
 	}
-	// No account of the session's provider: a request that must keep its
-	// session tries it where it is assigned rather than not at all; one that
-	// can start over moves there instead.
-	if !startOver && !slices.ContainsFunc(pool, func(a domain.Account) bool { return claude.Provider(&a) == provider }) {
-		provider = ""
-	}
 	now := time.Now()
 	var next nextPick
-	pick := func(match func(domain.Account) bool) *domain.Account {
-		for _, a := range pool {
-			a, ok := fresh[a.ID]
-			if !ok || !match(a) {
-				continue
-			}
-			if _, blocked := a.Blocked(model, now); blocked {
-				if !slices.ContainsFunc(next.blocked, func(b domain.Account) bool { return b.ID == a.ID }) {
-					next.blocked = append(next.blocked, a)
-				}
-				continue
-			}
-			if !a.Paused(now) {
-				if !tried[a.ID] {
-					return &a
-				}
-				continue
-			}
+	for _, candidate := range pool {
+		a, ok := fresh[candidate.ID]
+		if !ok || candidate.CLI != a.CLI {
+			continue
+		}
+		if _, blocked := a.Blocked(model, now); blocked {
+			next.blocked = append(next.blocked, a)
+			continue
+		}
+		if a.Paused(now) {
 			if next.until.IsZero() || a.PausedUntil.Before(next.until) {
 				next.until = a.PausedUntil
 			}
-		}
-		return nil
-	}
-	if next.account = pick(func(a domain.Account) bool { return provider == "" || claude.Provider(&a) == provider }); next.account != nil {
-		return next, nil
-	}
-	if provider != "" && startOver {
-		if next.account = pick(func(domain.Account) bool { return true }); next.account != nil {
-			next.moved = true
-			return next, nil
+		} else if !tried[a.ID] {
+			next.account = &a
+			break
 		}
 	}
 	return next, nil
-}
-
-// runProvider is the provider of the account a run was on, "" if unknown.
-func (p *Pipeline) runProvider(ctx context.Context, run db.Run) string {
-	row, err := p.Store.Q.GetAccount(ctx, run.AccountID)
-	if err != nil {
-		return ""
-	}
-	a := toAccount(row)
-	return claude.Provider(&a)
 }
 
 // runOnce runs req on account a, streams its events into the store and the
@@ -336,11 +295,12 @@ func (p *Pipeline) runOnce(ctx context.Context, req runRequest, as domain.Assign
 		AppendSystemPrompt: req.System,
 		JSONSchema:         req.Schema,
 	}
+	isCodex := a.CLI == domain.CLICodex
 	parentID := ""
 	if req.Resume != nil && req.Resume.SessionID != "" {
 		spec.ResumeSession, spec.ForkSession = req.Resume.SessionID, true
 		parentID = req.Resume.ID
-	} else if profile.Persist {
+	} else if profile.Persist && !isCodex {
 		sid, _ := uuid.NewRandom()
 		spec.SessionID = sid.String()
 	}
@@ -354,22 +314,32 @@ func (p *Pipeline) runOnce(ctx context.Context, req runRequest, as domain.Assign
 		spec.Tools = append(spec.Tools, claude.AgentTool)
 	}
 	envOpts := claude.EnvOptions{
-		GitConfigGlobal: p.Paths.GitConfig(), GHConfigDir: p.Paths.GHConfig(), ShellEnvFile: filepath.Join(runDir, "shell-env.sh"),
+		GitConfigGlobal: p.Paths.GitConfig(), GHConfigDir: p.Paths.GHConfig(),
 		Account: &a, Secret: secret,
 	}
-	if err := claude.WriteShellEnv(envOpts.ShellEnvFile); err != nil {
-		return db.Run{}, nil, err
+	runAgent := p.Runner.Run
+	if isCodex {
+		spec.PermissionMode = codex.Mode(req.Kind)
+		agent := p.codexRunner(a, req, runDir)
+		runAgent = agent.Run
+	} else {
+		envOpts.ShellEnvFile = filepath.Join(runDir, "shell-env.sh")
+		if err := claude.WriteShellEnv(envOpts.ShellEnvFile); err != nil {
+			return db.Run{}, nil, err
+		}
+		spec.GuardMarker = claude.GuardMarker
 	}
-	spec.GuardMarker = claude.GuardMarker
-	// A unit's runs load conventions the way Claude Code does in a
-	// repository: the workspace is made a Claude Code project first.
 	var cp claudeProject
 	if inWorkspace {
 		urs, err := p.Store.Q.ListUnitRepos(ctx, req.Unit.ID)
 		if err != nil {
 			return db.Run{}, nil, err
 		}
-		if cp, err = p.prepareClaudeProject(ctx, req.Unit, urs, profile.Guarded); err != nil {
+		if isCodex {
+			if err = p.prepareCodexProject(ctx, req.Unit, urs); err != nil {
+				return db.Run{}, nil, fmt.Errorf("prepare the workspace for Codex: %w", err)
+			}
+		} else if cp, err = p.prepareClaudeProject(ctx, req.Unit, urs, profile.Guarded); err != nil {
 			return db.Run{}, nil, fmt.Errorf("prepare the workspace for Claude: %w", err)
 		}
 		if err := p.writeIssueFiles(ctx, req.Unit); err != nil {
@@ -383,7 +353,7 @@ func (p *Pipeline) runOnce(ctx context.Context, req runRequest, as domain.Assign
 		}
 	}
 	spec.Env = claude.BuildEnv(envOpts)
-	if profile.Guarded {
+	if !isCodex && profile.Guarded {
 		spec.SettingsPath = runDir + "/settings.json"
 		if err := claude.WriteSettings(spec.SettingsPath, p.runSettings(req, cp, profile)); err != nil {
 			return db.Run{}, nil, err
@@ -421,7 +391,7 @@ func (p *Pipeline) runOnce(ctx context.Context, req runRequest, as domain.Assign
 	p.changed("run", runID)
 	topic := events.RunTopic(runID)
 
-	out := p.Runner.Run(ctx, spec, claude.Callbacks{
+	out := runAgent(ctx, spec, claude.Callbacks{
 		OnStart: func(pid int) {
 			_ = p.Store.Q.StartRun(bg, db.StartRunParams{Pid: int64(pid), Now: store.NowNull(), ID: runID})
 			p.Hub.PublishJSON(topic, "status", runID, map[string]string{"status": "running"})
@@ -480,7 +450,7 @@ func (p *Pipeline) runOnce(ctx context.Context, req runRequest, as domain.Assign
 			result = r.Result
 		}
 	}
-	if req.Resume != nil {
+	if req.Resume != nil && !isCodex {
 		parentTotal = req.Resume.CostTotalUsd
 	}
 	if err := p.Store.Q.FinishRun(bg, db.FinishRunParams{

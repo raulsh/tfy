@@ -85,7 +85,11 @@ func BuildEnv(opts EnvOptions) []string {
 			env = append(env, k+"="+v)
 		}
 	}
-	if a := opts.Account; a == nil || a.Kind == domain.AccountMachine {
+	if a := opts.Account; a != nil && a.CLI == domain.CLICodex {
+		if a.Kind == domain.AccountAPIKey {
+			env = append(env, "CODEX_API_KEY="+opts.Secret)
+		}
+	} else if a == nil || a.Kind == domain.AccountMachine {
 		for _, k := range credentialEnv {
 			if v, ok := os.LookupEnv(k); ok {
 				env = append(env, k+"="+v)

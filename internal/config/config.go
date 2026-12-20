@@ -13,7 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Stage settings for one kind of Claude run.
+// Stage settings for one kind of agent run.
 type Stage struct {
 	Model   string        `yaml:"model"`
 	Effort  string        `yaml:"effort"`
@@ -33,6 +33,7 @@ type Config struct {
 	SlackPollInterval time.Duration    `yaml:"slack_poll_interval"`
 
 	// Executables, overridable for tests (TFY_CLAUDE_BIN, …).
+	CodexBin  string `yaml:"codex_bin"`
 	ClaudeBin string `yaml:"claude_bin"`
 	GHBin     string `yaml:"gh_bin"`
 	GitBin    string `yaml:"git_bin"`
@@ -62,6 +63,7 @@ func Default() Config {
 			"learn":   {Model: "opus", Effort: "medium", Budget: 2, Timeout: 15 * time.Minute},
 			"issue":   {Model: "opus", Effort: "medium", Budget: 1, Timeout: 10 * time.Minute},
 		},
+		CodexBin:  "codex",
 		ClaudeBin: "claude",
 		GHBin:     "gh",
 		GitBin:    "git",
@@ -127,6 +129,7 @@ func Load(p Paths) (Config, error) {
 		val *string
 		def string
 	}{
+		{"TFY_CODEX_BIN", &cfg.CodexBin, def.CodexBin},
 		{"TFY_CLAUDE_BIN", &cfg.ClaudeBin, def.ClaudeBin},
 		{"TFY_GH_BIN", &cfg.GHBin, def.GHBin},
 		{"TFY_GIT_BIN", &cfg.GitBin, def.GitBin},

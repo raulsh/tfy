@@ -8,7 +8,7 @@ import { useOpenRun } from "@/shared/hooks/useOpenRun";
 import { duration, shortId, usd } from "@/shared/lib/format";
 import { isRunLive, runStatusLabel, runTone, toneColor } from "@/shared/lib/status";
 
-// Runs as traces: one dense row per Claude session.
+// Runs as traces: one dense row per CLI session.
 export function RunsTable({ runs, loading, showUnit = true }: { runs: Run[]; loading?: boolean; showUnit?: boolean }) {
 	const names = accountNames(useAccounts().data);
 	const openRun = useOpenRun();
@@ -66,11 +66,17 @@ export function RunsTable({ runs, loading, showUnit = true }: { runs: Run[]; loa
 		{
 			title: "Account",
 			dataIndex: "account_id",
-			width: 130,
+			width: 165,
 			ellipsis: true,
-			render: (v: string) => <span className="muted">{names[v] ?? v}</span>,
+			render: (v: string, r: Run) => <span className="muted">{names[v] ?? [r.engine, v].join(" · ")}</span>,
 		},
-		{ title: "Model", dataIndex: "model", width: 90, render: (v: string) => <span className="muted">{v}</span> },
+		{
+			title: "Model",
+			dataIndex: "model",
+			width: 120,
+			ellipsis: true,
+			render: (v: string) => <span className="muted">{v || "default"}</span>,
+		},
 		{
 			title: "Started",
 			dataIndex: "started_at",
@@ -84,7 +90,13 @@ export function RunsTable({ runs, loading, showUnit = true }: { runs: Run[]; loa
 			align: "right",
 			render: (v: number) => <Mono>{duration(v)}</Mono>,
 		},
-		{ title: "Cost", dataIndex: "cost_usd", width: 80, align: "right", render: (v: number) => <Mono>{usd(v)}</Mono> },
+		{
+			title: "Cost",
+			dataIndex: "cost_usd",
+			width: 80,
+			align: "right",
+			render: (v: number, r: Run) => <Mono>{r.engine === "codex" ? "—" : usd(v)}</Mono>,
+		},
 		{
 			title: "Turns",
 			dataIndex: "turns",

@@ -256,10 +256,10 @@ function CreateUnitModal({
 						]}
 					/>
 				</Form.Item>
-				<Form.Item name="title" label="Title" extra="Optional: Claude proposes one when it defines the requirement.">
-					<Input placeholder="Leave empty to let Claude title it" />
+				<Form.Item name="title" label="Title" extra="Optional: The agent proposes one when it defines the requirement.">
+					<Input placeholder="Leave empty to let the agent title it" />
 				</Form.Item>
-				<Form.Item name="description" label="Note for Claude">
+				<Form.Item name="description" label="Note for the agent">
 					<Input.TextArea autoSize={{ minRows: 2 }} placeholder="Optional context the messages don't carry" />
 				</Form.Item>
 				<RunOverridesField projectId={feedback[0]?.project_id} />

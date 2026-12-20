@@ -6,6 +6,7 @@ import { useOpenRun } from "@/shared/hooks/useOpenRun";
 function actorIcon(actor: string) {
 	switch (actor) {
 		case "claude":
+		case "codex":
 			return <Bot size={14} />;
 		case "system":
 			return <Workflow size={14} />;

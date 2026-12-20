@@ -36,7 +36,7 @@ func Execute() int {
 func newRoot() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "tfy",
-		Short:         "From feedback to merged pull requests, orchestrated through Claude Code",
+		Short:         "From feedback to merged pull requests, orchestrated through Claude Code and Codex",
 		Version:       version,
 		SilenceUsage:  true,
 		SilenceErrors: true,

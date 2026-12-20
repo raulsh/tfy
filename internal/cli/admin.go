@@ -48,7 +48,7 @@ func newInitCmd() *cobra.Command {
 func newDoctorCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "doctor",
-		Short: "Check that Claude Code, gh, git and slk are installed and signed in",
+		Short: "Check Claude Code, Codex, gh, git and slk",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			paths, err := config.DefaultPaths()
