@@ -192,17 +192,29 @@ func AvailableActions(u db.Unit, busy bool) []string {
 	case domain.StateProposed:
 		out = append(out, ActionAccept)
 	case domain.StateDefinitionReview:
-		out = append(out, ActionMarkReady, ActionIterate)
+		// After stepping back, the stopped work may still be winding down.
+		// Moving on now would find the unit's job slot taken and leave the
+		// unit in the next state with nothing queued.
+		if !busy {
+			out = append(out, ActionMarkReady, ActionIterate)
+		}
+	case domain.StatePlanning:
+		out = append(out, ActionBack)
 	case domain.StateSpecReview:
-		out = append(out, ActionApproveSpec, ActionIterate, ActionBack)
+		if !busy {
+			out = append(out, ActionApproveSpec, ActionIterate)
+		}
+		out = append(out, ActionBack)
+	case domain.StateDeveloping, domain.StatePublishing:
+		out = append(out, ActionReviseSpec)
 	case domain.StateReviewing:
 		if !busy {
 			out = append(out, ActionIterate)
 			if attention == domain.AttentionReviewBlocked {
-				out = append(out, ActionOverride, ActionReviseSpec)
+				out = append(out, ActionOverride)
 			}
 		}
-		out = append(out, ActionRefresh)
+		out = append(out, ActionReviseSpec, ActionRefresh)
 	case domain.StateAwaitingMerge:
 		if !busy {
 			switch attention {
@@ -458,7 +470,12 @@ func (p *Pipeline) Act(ctx context.Context, unitID, action string, in ActionInpu
 		return u, p.enqueue(ctx, JobReview, u, nil)
 
 	case ActionReviseSpec:
-		return p.transition(ctx, u, domain.StateSpecReview, actor, "back to the spec; the pull requests stay open")
+		p.Jobs.CancelUnit(ctx, u.ID)
+		why := "back to the spec"
+		if urs, err := p.Store.Q.ListUnitRepos(ctx, u.ID); err == nil && slices.ContainsFunc(urs, func(ur db.ListUnitReposRow) bool { return ur.PrNumber > 0 && ur.PrState == "open" }) {
+			why = "back to the spec; the pull requests stay open"
+		}
+		return p.transition(ctx, u, domain.StateSpecReview, actor, why)
 
 	case ActionReopen:
 		return p.reopen(ctx, u, actor)
@@ -486,6 +503,7 @@ func (p *Pipeline) Act(ctx context.Context, unitID, action string, in ActionInpu
 		return p.Store.Q.GetUnit(ctx, u.ID)
 
 	case ActionBack:
+		p.Jobs.CancelUnit(ctx, u.ID)
 		return p.transition(ctx, u, domain.StateDefinitionReview, actor, "back to the requirement")
 
 	case ActionRetry:
@@ -554,6 +572,8 @@ func retryPayload(kind string) any {
 	switch kind {
 	case JobDevelop:
 		return developPayload{Retry: true}
+	case JobMerge:
+		return mergePayload{Retry: true}
 	case JobDefine:
 		return definePayload{}
 	case JobPlan:

@@ -34,6 +34,13 @@ func TestHookStopSendsBackUncommittedWork(t *testing.T) {
 	if code := runHookStop(strings.NewReader(`{}`), &stderr, []string{clean}); code != 0 {
 		t.Error("clean checkouts may stop")
 	}
+	if err := os.WriteFile(filepath.Join(clean, ".git", "MERGE_HEAD"), []byte("0000000000000000000000000000000000000000\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stderr.Reset()
+	if code := runHookStop(strings.NewReader(`{}`), &stderr, []string{clean}); code != 2 {
+		t.Errorf("exit %d, want 2 while MERGE_HEAD exists", code)
+	}
 	if code := runHookStop(strings.NewReader(`not json`), &stderr, []string{filepath.Join(root, "missing")}); code != 0 {
 		t.Error("the hook never blocks on its own errors")
 	}

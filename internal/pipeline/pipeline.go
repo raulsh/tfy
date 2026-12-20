@@ -128,6 +128,9 @@ func (p *Pipeline) unitJob(h unitHandler) jobs.Handler {
 		var retry *jobs.RetryError
 		switch {
 		case err == nil, errors.As(err, &stop), errors.As(err, &retry):
+		case !p.stillInState(ctx, u):
+			// The unit already moved to another state while this job was
+			// stopping; leave the new state's attention alone.
 		case ctx.Err() != nil:
 			// Cancelled by the user (shutdown never reaches here with a
 			// cancelled context unless it was the user).
@@ -137,6 +140,15 @@ func (p *Pipeline) unitJob(h unitHandler) jobs.Handler {
 		}
 		return err
 	}
+}
+
+// stillInState reports whether u is still in the state its job started in.
+func (p *Pipeline) stillInState(ctx context.Context, u db.Unit) bool {
+	if u.ID == "" {
+		return true
+	}
+	fresh, err := p.Store.Q.GetUnit(context.WithoutCancel(ctx), u.ID)
+	return err != nil || fresh.State == u.State
 }
 
 // flag sets a unit's attention and records it.

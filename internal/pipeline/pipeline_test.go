@@ -185,6 +185,12 @@ func fakeClaude() int {
 				if flagValue(args, "--resume") != "" {
 					cost = 0.04
 				}
+				if mid, err := os.ReadFile(filepath.Join(dir, "mid-merge")); err == nil {
+					_ = os.Remove(filepath.Join(dir, "mid-merge"))
+					d := strings.TrimSpace(string(mid))
+					_ = exec.Command("git", "-C", d, "merge", "base/main").Run()
+					_ = os.WriteFile(filepath.Join(d, "partial.txt"), []byte("half-resolved\n"), 0o644)
+				}
 			}
 			emit(map[string]any{"type": "rate_limit_event", "rate_limit_info": map[string]any{
 				"status": "rejected", "rateLimitType": "five_hour", "resetsAt": time.Now().Add(time.Hour).Unix()}})
@@ -394,9 +400,14 @@ func fakeMerge(prompt string) any {
 		pin, _ := exec.Command("git", "-C", "api", "rev-parse", "base/main").Output()
 		for _, r := range d["repos"].([]any) {
 			dir := r.(string)
-			f, _ := os.OpenFile(filepath.Join(dir, "deps.txt"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-			fmt.Fprintf(f, "acme/api %s", pin)
-			f.Close()
+			if fileExists(filepath.Join(dir, ".git", "MERGE_HEAD")) {
+				_ = os.WriteFile(filepath.Join(dir, "health.txt"), []byte("degraded (merged)\n"), 0o644)
+				_ = os.Remove(filepath.Join(control, "mergeable"))
+			} else {
+				f, _ := os.OpenFile(filepath.Join(dir, "deps.txt"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+				fmt.Fprintf(f, "acme/api %s", pin)
+				f.Close()
+			}
 			for _, c := range [][]string{{"add", "-A"}, {"commit", "-q", "-m", "chore(deps): pin the merged api"}} {
 				if msg, err := exec.Command("git", append([]string{"-C", dir}, c...)...).CombinedOutput(); err != nil {
 					fmt.Fprintln(os.Stderr, string(msg))
@@ -1744,5 +1755,115 @@ func TestRetryAfterARateLimitRunsNow(t *testing.T) {
 	cmd.Env = env
 	if out, err := cmd.Output(); err != nil || strings.TrimSpace(string(out)) != "none none" {
 		t.Errorf("the agent's commands see the provider: %q (%v)", out, err)
+	}
+}
+
+// A person can step back to the previous gate even after moving on: from
+// planning back to the requirement, and from developing, publishing or
+// reviewing back to the spec. Going back stops any running or queued work
+// without leaving the earlier gate flagged, and approving the revised spec
+// restarts development on the existing branch with the updated spec.
+func TestStepBackToRequirementAndSpec(t *testing.T) {
+	// Verify the actions are offered in every working state that can step back.
+	for _, busy := range []bool{false, true} {
+		if !contains(AvailableActions(db.Unit{State: string(domain.StatePlanning)}, busy), ActionBack) {
+			t.Errorf("planning (busy=%v) must offer %s", busy, ActionBack)
+		}
+		for _, s := range []domain.State{domain.StateDeveloping, domain.StatePublishing, domain.StateReviewing} {
+			if !contains(AvailableActions(db.Unit{State: string(s)}, busy), ActionReviseSpec) {
+				t.Errorf("%s (busy=%v) must offer %s", s, busy, ActionReviseSpec)
+			}
+		}
+	}
+	// Work stopped by stepping back can take a moment to end (U-112's
+	// publish took two hours, behind a hung push). Until it does, the gate
+	// must not move on: the next stage's job would find the unit's slot
+	// taken, and the unit would sit in that stage with nothing queued.
+	gates := map[domain.State][]string{
+		domain.StateDefinitionReview: {ActionMarkReady, ActionIterate},
+		domain.StateSpecReview:       {ActionApproveSpec, ActionIterate},
+	}
+	for s, moves := range gates {
+		for _, a := range moves {
+			if contains(AvailableActions(db.Unit{State: string(s)}, true), a) {
+				t.Errorf("%s offers %s while earlier work is still stopping", s, a)
+			}
+			if !contains(AvailableActions(db.Unit{State: string(s)}, false), a) {
+				t.Errorf("%s must offer %s once nothing runs", s, a)
+			}
+		}
+	}
+
+	h := newHarness(t)
+	ctx := context.Background()
+	pr := h.project()
+
+	u, err := h.p.CreateUnit(ctx, CreateUnitInput{ProjectID: pr.ID, Kind: "bugfix", Title: "Health lies when the DB is down"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u = h.waitState(u.ID, domain.StateDefinitionReview)
+
+	// Step back from planning while its job is waiting on a rate limit.
+	h.setControl("rate-limited", "")
+	if _, err := h.p.Act(ctx, u.ID, ActionMarkReady, ActionInput{}); err != nil {
+		t.Fatal(err)
+	}
+	h.waitIdle("plan waiting on limit", func() bool {
+		u, _ = h.st.Q.GetUnit(ctx, u.ID)
+		return u.State == string(domain.StatePlanning) && u.Attention == string(domain.AttentionWaiting)
+	})
+	u, err = h.p.Act(ctx, u.ID, ActionBack, ActionInput{Actor: "dev"})
+	if err != nil {
+		t.Fatalf("back from planning: %v", err)
+	}
+	if u.State != string(domain.StateDefinitionReview) || u.Attention != "" || h.p.Busy(ctx, u.ID) {
+		t.Fatalf("after back from planning: state=%s attention=%q busy=%v", u.State, u.Attention, h.p.Busy(ctx, u.ID))
+	}
+
+	// Move forward to spec review, approve spec into developing, hit a limit
+	// so the branch is already prepared and the job is waiting, then step back
+	// to spec review to correct the spec.
+	if err := h.p.ResumeAccount(ctx, "machine"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.p.Act(ctx, u.ID, ActionMarkReady, ActionInput{}); err != nil {
+		t.Fatal(err)
+	}
+	u = h.waitState(u.ID, domain.StateSpecReview)
+
+	h.setControl("rate-limited", "worked")
+	if _, err := h.p.Act(ctx, u.ID, ActionApproveSpec, ActionInput{}); err != nil {
+		t.Fatal(err)
+	}
+	h.waitIdle("develop waiting on limit", func() bool {
+		u, _ = h.st.Q.GetUnit(ctx, u.ID)
+		return u.State == string(domain.StateDeveloping) && u.Attention == string(domain.AttentionWaiting)
+	})
+	u, err = h.p.Act(ctx, u.ID, ActionReviseSpec, ActionInput{Actor: "dev"})
+	if err != nil {
+		t.Fatalf("revise-spec from developing: %v", err)
+	}
+	if u.State != string(domain.StateSpecReview) || u.Attention != "" || h.p.Busy(ctx, u.ID) {
+		t.Fatalf("after revise-spec from developing: state=%s attention=%q busy=%v", u.State, u.Attention, h.p.Busy(ctx, u.ID))
+	}
+
+	// Edit the spec and re-approve: development starts fresh against the
+	// updated spec and is told the branch already exists from an earlier attempt.
+	if err := h.p.ResumeAccount(ctx, "machine"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.p.SaveDocument(ctx, u.ID, DocSpec, "# Spec\n\nCorrected spec.\n\n## Acceptance criteria\n- AC-1: returns degraded\n", "dev"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.p.Act(ctx, u.ID, ActionApproveSpec, ActionInput{}); err != nil {
+		t.Fatal(err)
+	}
+	u = h.waitState(u.ID, domain.StateAwaitingMerge)
+	if got := h.read(filepath.Join(u.WorkspacePath, "docs", "spec.md")); !strings.Contains(got, "Corrected spec.") {
+		t.Errorf("workspace spec was not updated:\n%s", got)
+	}
+	if got := h.read(filepath.Join(h.control, "prompt-develop.txt")); !strings.Contains(got, "This branch already exists from an earlier attempt") {
+		t.Errorf("develop prompt after revise-spec lacked existing-branch note:\n%s", got)
 	}
 }

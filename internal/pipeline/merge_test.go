@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/raulsh/tfy/internal/domain"
+	"github.com/raulsh/tfy/internal/jobs"
 	"github.com/raulsh/tfy/internal/store"
 	"github.com/raulsh/tfy/internal/store/db"
 )
@@ -311,5 +312,59 @@ func TestMergeRunStops(t *testing.T) {
 	}
 	if !contains(AvailableActions(u, false), ActionMerge) {
 		t.Errorf("merging again must be possible: %v", AvailableActions(u, false))
+	}
+}
+
+// A merge run that hits a usage limit mid-way through `git merge base/main`
+// leaves MERGE_HEAD and unmerged paths in the checkout. Retrying on another
+// account must keep that merge state rather than failing `git switch`, carry
+// on the session, and finish resolving and merging the pull request.
+func TestMergeRunResumesMidGitMerge(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.addAccount("sub1", domain.AccountToken, domain.AccountSettings{}, "tok1")
+	h.addAccount("sub2", domain.AccountToken, domain.AccountSettings{}, "tok2")
+	pr := h.project()
+	h.useAccounts(pr, domain.RunSettings{Accounts: []string{"sub1"}})
+
+	u := h.approvedUnit("Report degraded health")
+	u = h.waitState(u.ID, domain.StateAwaitingMerge)
+
+	// Upstream main changes health.txt too, so `git merge base/main` conflicts.
+	h.commitToRemote("acme/app", map[string]string{"health.txt": "upstream conflict\n"})
+	h.setControl("mergeable", "CONFLICTING")
+	h.setControl("rate-limited-tok1", "worked")
+	h.setControl("mid-merge", "app")
+	h.setControl("merges", `{"action": "update", "repos": ["app"], "wait_for": "", "reason": "Resolved the conflict with main."}`)
+
+	if _, err := h.p.Act(ctx, u.ID, ActionMerge, ActionInput{}); err != nil {
+		t.Fatal(err)
+	}
+	h.waitIdle("merge job waiting on rate-limited account", func() bool {
+		var status, waiting string
+		_ = h.st.DB.QueryRow(`SELECT status, waiting_on FROM jobs WHERE unit_id = ? ORDER BY created_at DESC LIMIT 1`, u.ID).Scan(&status, &waiting)
+		return status == jobs.StatusQueued && waiting == jobs.WaitAccount && len(h.mergeRuns(u.ID)) == 1
+	})
+	if !fileExists(filepath.Join(u.WorkspacePath, "app", ".git", "MERGE_HEAD")) {
+		t.Fatal("expected MERGE_HEAD in app checkout after interrupted merge")
+	}
+
+	// Giving the project sub2 and switching the merge stage to it wakes the
+	// job; prepareBranch must not fail on `git switch` while MERGE_HEAD is present.
+	h.useAccounts(pr, domain.RunSettings{Accounts: []string{"sub1", "sub2"}})
+	if _, err := h.p.SetRunOverrides(ctx, u.ID, domain.RunOverrides{"merge": {Account: "sub2"}}, "dev"); err != nil {
+		t.Fatal(err)
+	}
+	u = h.waitStateFor(u.ID, domain.StateDone, mergeWait)
+	if loadPRs("acme/app")[0].State != "MERGED" {
+		t.Fatalf("acme/app PR state = %s, want MERGED", loadPRs("acme/app")[0].State)
+	}
+	partial, err := exec.Command("git", "-C", filepath.Join(h.remotes, "acme", "app.git"), "show", "main:partial.txt").Output()
+	if err != nil || strings.TrimSpace(string(partial)) != "half-resolved" {
+		t.Errorf("partial work before rate limit should survive into the merge: got %q (%v)", partial, err)
+	}
+	runs := h.mergeRuns(u.ID)
+	if len(runs) < 2 || runs[1].ParentRunID != runs[0].ID {
+		t.Errorf("resumed merge run must carry on the limited session: %+v", runs)
 	}
 }
