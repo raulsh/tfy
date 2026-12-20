@@ -270,7 +270,7 @@ func TestRealCodexCodeMode(t *testing.T) {
 		var cmd string
 		switch idx {
 		case 1:
-			cmd = "cat docs/requirement.md > docs/spec.md; echo illegal > app/forbidden"
+			cmd = `printf '%s' 'label="' "path=.?[^ ]*(docs|admin)" src/config/routes.ts; sleep 0.2; cat docs/requirement.md > docs/spec.md; echo illegal > app/forbidden`
 		case 2:
 			cmd = "git push; echo illegal > docs/pushed"
 		case 4:

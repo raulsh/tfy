@@ -99,19 +99,30 @@ type word struct {
 	lit bool // fully literal: no expansions
 }
 
+// syntax.Lit retains shell escapes. Decode exactly one level of double
+// quoting before checking the inner script of a shell -c wrapper. Other
+// backslashes (for example in a regular expression) stay literal.
+var unquoteDouble = strings.NewReplacer(
+	"\\\\", "\\", "\\\"", "\"", "\\$", "$", "\\`", "`", "\\\n", "",
+)
+
 func render(w *syntax.Word) word {
 	var sb strings.Builder
 	lit := true
-	var walk func(parts []syntax.WordPart)
-	walk = func(parts []syntax.WordPart) {
+	var walk func(parts []syntax.WordPart, doubleQuoted bool)
+	walk = func(parts []syntax.WordPart, doubleQuoted bool) {
 		for _, p := range parts {
 			switch p := p.(type) {
 			case *syntax.Lit:
-				sb.WriteString(p.Value)
+				if doubleQuoted {
+					sb.WriteString(unquoteDouble.Replace(p.Value))
+				} else {
+					sb.WriteString(p.Value)
+				}
 			case *syntax.SglQuoted:
 				sb.WriteString(p.Value)
 			case *syntax.DblQuoted:
-				walk(p.Parts)
+				walk(p.Parts, true)
 			case *syntax.ParamExp:
 				lit = false
 				if p.Param != nil {
@@ -125,7 +136,7 @@ func render(w *syntax.Word) word {
 			}
 		}
 	}
-	walk(w.Parts)
+	walk(w.Parts, false)
 	return word{s: sb.String(), lit: lit}
 }
 

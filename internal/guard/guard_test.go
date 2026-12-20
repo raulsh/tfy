@@ -77,6 +77,29 @@ func TestCheckCommand(t *testing.T) {
 	}
 }
 
+// Codex prints the argv of /bin/bash -c with adjacent double- and
+// single-quoted parts. Check the same script the PreToolUse hook saw.
+func TestCodexShellQuoting(t *testing.T) {
+	const search = `/bin/bash -c "rg 'label=\"' docs; rg \"path=.?["'^ ]*(docs|admin)" src/config/routes.ts'`
+	for _, tc := range []struct {
+		cmd   string
+		allow bool
+	}{
+		{search, true},
+		{search + `"; git push"`, false},
+		{`/bin/bash -c "git \"push\""`, false},
+		{`/bin/bash -c "rg 'value=\"' config; git -C repo \"push\""`, false},
+		{`/bin/bash -c "rg 'value=\"' config; gh pr merge 7"`, false},
+		{`/bin/bash -c "echo \$(git push)"`, false},
+		{`/bin/bash -c "rg '\d+\.txt' docs/config"`, true},
+		{`/bin/bash -c 'rg "unterminated config'`, false},
+	} {
+		if got := CheckCommand(tc.cmd); got.Allow != tc.allow {
+			t.Errorf("CheckCommand(%q) = %+v, want allow=%v", tc.cmd, got, tc.allow)
+		}
+	}
+}
+
 func TestCheckOnlyInspectsShellTools(t *testing.T) {
 	var in Input
 	in.ToolName = "Write"
