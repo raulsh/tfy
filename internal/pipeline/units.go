@@ -401,6 +401,10 @@ func (p *Pipeline) Act(ctx context.Context, unitID, action string, in ActionInpu
 		return u, nil
 
 	case ActionApproveSpec:
+		// Work on a spec sent back from review gets its own count of review rounds.
+		if err := p.Store.Q.SetUnitReviewIteration(ctx, db.SetUnitReviewIterationParams{ReviewIteration: 0, Now: store.Now(), ID: u.ID}); err != nil {
+			return u, err
+		}
 		if u, err = p.transition(ctx, u, domain.StateDeveloping, actor, "specification approved"); err != nil {
 			return u, err
 		}

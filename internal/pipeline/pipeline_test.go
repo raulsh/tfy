@@ -1329,6 +1329,39 @@ func TestReviewBlockedAfterMaxRounds(t *testing.T) {
 	u = h.waitState(u.ID, domain.StateAwaitingMerge)
 }
 
+func TestRevisedSpecGetsItsOwnReviewRounds(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	pr := h.project()
+	settings := domain.DefaultProjectSettings()
+	settings.MaxReviewIterations = 1
+	if _, err := h.p.UpdateProject(ctx, pr.ID, ProjectInput{Name: pr.Name, Settings: &settings}); err != nil {
+		t.Fatal(err)
+	}
+	h.verdicts("request_changes", "request_changes", "request_changes", "approve")
+	u := h.approvedUnit("x")
+	h.waitIdle("review blocked", func() bool {
+		u, _ = h.st.Q.GetUnit(ctx, u.ID)
+		return u.Attention == string(domain.AttentionReviewBlocked) && !h.p.Busy(ctx, u.ID)
+	})
+	if _, err := h.p.Act(ctx, u.ID, ActionReviseSpec, ActionInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.p.SaveDocument(ctx, u.ID, DocSpec, "# Spec\n\nAnother design.\n\n## Acceptance criteria\n- AC-1: returns degraded\n", "dev"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.p.Act(ctx, u.ID, ActionApproveSpec, ActionInput{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The first review of the new work asks for changes, and the automatic
+	// round that answers it still runs.
+	u = h.waitState(u.ID, domain.StateAwaitingMerge)
+	if u.ReviewIteration != 1 {
+		t.Errorf("review iteration = %d, want 1: the revised spec's own round", u.ReviewIteration)
+	}
+}
+
 func TestHeadChangedNeedsAnotherReview(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
