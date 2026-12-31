@@ -393,6 +393,9 @@ export function UnitActions({ unit, size = "middle" }: { unit: UnitDetail | Unit
 	const confirmMerge = () => {
 		// Ticked already when GitHub's rules just refused the merge.
 		let admin = unit.attention === "branch_rules";
+		// A merge run may have stopped for something only a person can check.
+		const stopped = unit.attention === "merge_blocked";
+		let note = "";
 		modal.confirm({
 			title: "Merge the pull requests?",
 			content: (
@@ -409,6 +412,20 @@ export function UnitActions({ unit, size = "middle" }: { unit: UnitDetail | Unit
 							</li>
 						))}
 					</ul>
+					{stopped && <p style={{ whiteSpace: "pre-wrap" }}>{unit.attention_detail}</p>}
+					<Input.TextArea
+						aria-label="Note for the merge run"
+						autoSize={{ minRows: 2, maxRows: 8 }}
+						style={{ marginBottom: 12 }}
+						placeholder={
+							stopped
+								? "Answer the merge run: what you checked, or the risk you accept"
+								: "Optional: anything the merge run should know"
+						}
+						onChange={(e) => {
+							note = e.target.value;
+						}}
+					/>
 					<Checkbox
 						defaultChecked={admin}
 						onChange={(e) => {
@@ -424,7 +441,7 @@ export function UnitActions({ unit, size = "middle" }: { unit: UnitDetail | Unit
 				</div>
 			),
 			okText: "Merge",
-			onOk: () => run("merge", { admin }),
+			onOk: () => run("merge", { admin, feedback: note }),
 		});
 	};
 

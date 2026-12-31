@@ -465,7 +465,11 @@ func (p *Pipeline) Act(ctx context.Context, unitID, action string, in ActionInpu
 		if u, err = p.transition(ctx, u, domain.StateMerging, actor, why); err != nil {
 			return u, err
 		}
-		return u, p.enqueue(ctx, JobMerge, u, mergePayload{})
+		note := strings.TrimSpace(in.Feedback)
+		if note != "" {
+			p.activity(ctx, u.ID, actor, "feedback", note, nil)
+		}
+		return u, p.enqueue(ctx, JobMerge, u, mergePayload{Note: note})
 
 	case ActionRereview:
 		if u, err = p.transition(ctx, u, domain.StateReviewing, actor, "review requested"); err != nil {

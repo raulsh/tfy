@@ -113,7 +113,7 @@ The whole change is developed and reviewed at once, as usual. Where one reposito
 - **merge** some pull requests together: all of them at once when nothing needs an order;
 - **update** open pull requests for what merged, such as moving a pin from a branch commit, which a squash merge leaves behind, to the merge commit or its tag. The run makes the change in the checkouts and tests it. tfy pushes it and reviews the update on its own, and a review that asks for changes goes back to the merge run;
 - **wait** until what merged is `released` (CI, deploys included, is green on its merge commits) or `tagged` (a tag contains them);
-- **stop** when it cannot go on safely, and hand the unit back to you.
+- **stop** when it cannot go on safely, and hand the unit back to you. When it stopped for something only you can check or decide, answer in the note when you click **Merge** again.
 
 tfy carries out each decision and tells the run what happened, until everything is merged. The run can change checkouts as a development run can, but it can neither merge nor push: tfy does both, with the same checks as always. The Merge card on the Execution tab lists its decisions. Release notes and the retrospective come once everything is merged.
 

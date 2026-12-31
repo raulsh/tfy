@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -240,6 +241,42 @@ func TestMergeRunIgnoresDependabotRuns(t *testing.T) {
 		if ur.PrNumber != 0 && (ur.ReleaseState != ReleaseSuccess || strings.Contains(ur.ReleaseRuns, "Dependabot")) {
 			t.Errorf("%s: release state %q from %s, want only the repository's own CI", ur.FullName, ur.ReleaseState, ur.ReleaseRuns)
 		}
+	}
+}
+
+// A merge run that stopped for something only a person can check hears their
+// answer when they merge again; the run is a new session and would otherwise
+// stop for the same reason every time.
+func TestMergeRunHearsThePerson(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	u := h.approvedUnit("Report degraded health")
+	u = h.waitState(u.ID, domain.StateAwaitingMerge)
+	h.setControl("merges", `{"action": "blocked", "repos": [], "wait_for": "", "reason": "A person must check the quota first."}
+{"action": "merge", "repos": ["app"], "wait_for": "", "reason": "The quota is checked."}`)
+	if _, err := h.p.Act(ctx, u.ID, ActionMerge, ActionInput{}); err != nil {
+		t.Fatal(err)
+	}
+	u = h.waitStateFor(u.ID, domain.StateAwaitingMerge, mergeWait)
+	if u.Attention != string(domain.AttentionMergeBlocked) {
+		t.Fatalf("attention = %s: %s", u.Attention, u.AttentionDetail)
+	}
+
+	const note = "Checked: 2 of 100 rules in use."
+	if _, err := h.p.Act(ctx, u.ID, ActionMerge, ActionInput{Feedback: "  " + note + "\n"}); err != nil {
+		t.Fatal(err)
+	}
+	u = h.waitStateFor(u.ID, domain.StateDone, mergeWait)
+	prompts := h.mergePrompts()
+	if len(prompts) != 2 || strings.Contains(prompts[0], "<note>") || !strings.Contains(prompts[1], "<note>\n"+note+"\n</note>") {
+		t.Fatalf("only the second merge run has a note to hear (%d runs):\n%s", len(prompts), strings.Join(prompts, "\n----\n"))
+	}
+	acts, err := h.st.Q.ListUnitActivity(ctx, db.ListUnitActivityParams{UnitID: store.NullString(u.ID), Lim: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(acts, func(a db.Activity) bool { return a.Kind == "feedback" && a.Message == note }) {
+		t.Error("the note must be on the unit's record")
 	}
 }
 
