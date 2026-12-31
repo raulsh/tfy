@@ -214,6 +214,35 @@ func TestMergeRunWaitsForCI(t *testing.T) {
 	}
 }
 
+// GitHub runs Dependabot and the dependency graph on the default branch's
+// latest commit, which is often the merge commit. They say nothing about the
+// merged code, so one that fails must not stop the merge.
+func TestMergeRunIgnoresDependabotRuns(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	u := h.twoRepoUnit()
+	h.setControl("merges", `{"action": "merge", "repos": ["api"], "wait_for": "", "reason": "api first."}
+{"action": "wait", "repos": ["api"], "wait_for": "released", "reason": "app needs the api deployed."}
+{"action": "merge", "repos": ["app"], "wait_for": "", "reason": "The api is deployed."}`)
+	h.setControl("runs.json", `[
+{"databaseId": 3, "name": "go_modules in /. for github.com/acme/dep - Update #1", "workflowName": "Dependabot Updates", "event": "dynamic", "status": "completed", "conclusion": "failure", "url": "https://ci/3"},
+{"databaseId": 2, "name": "Graph Update: go_modules in /. #2", "workflowName": "Dependency Graph", "event": "dynamic", "status": "in_progress", "conclusion": "", "url": "https://ci/2"},
+{"databaseId": 1, "name": "deploy", "workflowName": "deploy", "event": "push", "status": "completed", "conclusion": "success", "url": "https://ci/1"}]`)
+	if _, err := h.p.Act(ctx, u.ID, ActionMerge, ActionInput{}); err != nil {
+		t.Fatal(err)
+	}
+	u = h.waitStateFor(u.ID, domain.StateDone, mergeWait)
+	urs, err := h.st.Q.ListUnitRepos(ctx, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ur := range urs {
+		if ur.PrNumber != 0 && (ur.ReleaseState != ReleaseSuccess || strings.Contains(ur.ReleaseRuns, "Dependabot")) {
+			t.Errorf("%s: release state %q from %s, want only the repository's own CI", ur.FullName, ur.ReleaseState, ur.ReleaseRuns)
+		}
+	}
+}
+
 // What keeps a pull request from merging, such as a conflict, goes back to
 // the merge run, which may resolve it or stop; nothing merges meanwhile.
 func TestMergeRunHearsWhyNothingMerged(t *testing.T) {

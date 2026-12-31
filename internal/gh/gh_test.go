@@ -25,3 +25,24 @@ func TestRulesRefused(t *testing.T) {
 		}
 	}
 }
+
+// Only GitHub's dependency housekeeping is left out of a commit's CI: a
+// Pages deployment has the same event, and a repository's own workflow may
+// have the same name.
+func TestHousekeepingRuns(t *testing.T) {
+	for _, tc := range []struct {
+		workflow, event string
+		want            bool
+	}{
+		{"Dependabot Updates", "dynamic", true},
+		{"Dependency Graph", "dynamic", true},
+		{"pages-build-deployment", "dynamic", false},
+		{"CodeQL", "dynamic", false},
+		{"Dependabot Updates", "push", false},
+		{"Publish & Deploy", "push", false},
+	} {
+		if got := (WorkflowRun{Workflow: tc.workflow, Event: tc.event}).housekeeping(); got != tc.want {
+			t.Errorf("%s on %s: housekeeping = %v, want %v", tc.workflow, tc.event, got, tc.want)
+		}
+	}
+}

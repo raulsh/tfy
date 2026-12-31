@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -359,15 +360,27 @@ func (c *Client) PRComment(ctx context.Context, repo string, number int, bodyFil
 type WorkflowRun struct {
 	DatabaseID int    `json:"databaseId"`
 	Name       string `json:"name"`
+	Workflow   string `json:"workflowName"`
+	Event      string `json:"event"`
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
 	URL        string `json:"url"`
 }
 
-// RunsForCommit lists the Actions runs on a commit.
+// housekeeping reports a run GitHub starts on its own to look after
+// dependencies: Dependabot's updates and the dependency graph. They run on
+// the default branch's latest commit but do not test it. Other runs with the
+// dynamic event, such as GitHub Pages deployments and CodeQL, do.
+func (r WorkflowRun) housekeeping() bool {
+	return r.Event == "dynamic" && (r.Workflow == "Dependabot Updates" || r.Workflow == "Dependency Graph")
+}
+
+// RunsForCommit lists the Actions runs on a commit, without GitHub's own
+// housekeeping.
 func (c *Client) RunsForCommit(ctx context.Context, repo, sha string) ([]WorkflowRun, error) {
 	var rs []WorkflowRun
-	return rs, c.runJSON(ctx, &rs, "run", "list", "--repo", repo, "--commit", sha, "--json", "databaseId,name,status,conclusion,url")
+	err := c.runJSON(ctx, &rs, "run", "list", "--repo", repo, "--commit", sha, "--json", "databaseId,name,workflowName,event,status,conclusion,url")
+	return slices.DeleteFunc(rs, WorkflowRun.housekeeping), err
 }
 
 // Issue is a GitHub issue with its conversation.
