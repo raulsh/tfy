@@ -163,6 +163,9 @@ type Develop struct {
 	// RequestedBy names the person who asked for the changes in Findings,
 	// when it was not the reviewer.
 	RequestedBy string
+	// Needs are what the last run said it needed from a person; Findings
+	// then holds their answer.
+	Needs []string
 }
 
 // ReviewDiff is one repository's change under review.

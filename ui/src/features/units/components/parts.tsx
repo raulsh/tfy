@@ -318,7 +318,7 @@ export function AttentionBanner({ unit }: { unit: Unit }) {
 					loading={act.isPending}
 					onClick={() => act.mutate({ action: "retry" }, { onError: (e) => message.error(e.message) })}
 				>
-					Retry
+					{unit.attention === "needs_input" ? "Review anyway" : "Retry"}
 				</Button>
 			)}
 			{run && <RunSettingsModal unit={unit} open={settingsOpen} focus={run} onClose={() => setSettingsOpen(false)} />}
@@ -388,6 +388,7 @@ export function UnitActions({ unit, size = "middle" }: { unit: UnitDetail | Unit
 	// asks for.
 	const onPRs = unit.state === "reviewing" || unit.state === "awaiting_merge";
 	const blocked = unit.attention === "review_blocked";
+	const needsInput = unit.attention === "needs_input";
 
 	const confirmMerge = () => {
 		// Ticked already when GitHub's rules just refused the merge.
@@ -526,8 +527,8 @@ export function UnitActions({ unit, size = "middle" }: { unit: UnitDetail | Unit
 				</Popconfirm>
 			)}
 			{has("iterate") && (
-				<Button size={size} onClick={() => setIterateOpen(true)}>
-					{blocked ? "Iterate anyway" : "Request changes"}
+				<Button size={size} type={needsInput ? "primary" : "default"} onClick={() => setIterateOpen(true)}>
+					{blocked ? "Iterate anyway" : needsInput ? "Answer" : "Request changes"}
 				</Button>
 			)}
 			{has("reject") && (
@@ -585,11 +586,13 @@ export function UnitActions({ unit, size = "middle" }: { unit: UnitDetail | Unit
 				title={
 					blocked
 						? "Another development round"
-						: onPRs
-							? "Request changes"
-							: unit.state === "spec_review"
-								? "Revise the spec"
-								: "Revise the requirement"
+						: needsInput
+							? "Answer what development needs"
+							: onPRs
+								? "Request changes"
+								: unit.state === "spec_review"
+									? "Revise the spec"
+									: "Revise the requirement"
 				}
 				open={iterateOpen}
 				okText={onPRs ? "Send back to development" : "Request revision"}
@@ -605,9 +608,11 @@ export function UnitActions({ unit, size = "middle" }: { unit: UnitDetail | Unit
 								message.success(
 									blocked
 										? "The agent is addressing the review"
-										: onPRs
-											? "The agent is making the changes"
-											: "The agent is revising it",
+										: needsInput
+											? "The agent is finishing the change"
+											: onPRs
+												? "The agent is making the changes"
+												: "The agent is revising it",
 								);
 							},
 							onError: (e) => message.error(e.message),
@@ -618,10 +623,13 @@ export function UnitActions({ unit, size = "middle" }: { unit: UnitDetail | Unit
 				<p className="muted" style={{ marginTop: 0 }}>
 					{blocked
 						? "The agent continues development with the review's findings. Add anything else it should fix."
-						: onPRs
-							? "The agent continues development with your request, even where it goes beyond the spec. tfy pushes the changes to the pull requests and reviews them again, knowing you asked for them."
-							: "The agent continues with your feedback and edits the document in place."}
+						: needsInput
+							? "The agent finishes the change with your answer, then tfy reviews it. To go without something, say so. Don't paste secrets: the answer is kept with the unit."
+							: onPRs
+								? "The agent continues development with your request, even where it goes beyond the spec. tfy pushes the changes to the pull requests and reviews them again, knowing you asked for them."
+								: "The agent continues with your feedback and edits the document in place."}
 				</p>
+				{needsInput && <p style={{ whiteSpace: "pre-wrap" }}>{unit.attention_detail}</p>}
 				<Input.TextArea
 					autoFocus
 					value={feedback}
@@ -630,9 +638,11 @@ export function UnitActions({ unit, size = "middle" }: { unit: UnitDetail | Unit
 					placeholder={
 						blocked
 							? "Optional: more to fix"
-							: onPRs
-								? "What should change? Paste comments from the pull requests if they say it."
-								: "What should change?"
+							: needsInput
+								? "The values or decisions it needs"
+								: onPRs
+									? "What should change? Paste comments from the pull requests if they say it."
+									: "What should change?"
 					}
 				/>
 			</Modal>

@@ -2,6 +2,7 @@
   "type": "object",
   "properties": {
     "summary": {"type": "string"},
+    "needs": {"type": "array", "items": {"type": "string"}},
     "repos": {
       "type": "array",
       "items": {

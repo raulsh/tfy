@@ -61,6 +61,7 @@ tfy serve --open # prints a link with a token, and opens it
 3. At each gate, decide:
    - mark the requirement ready;
    - approve the spec;
+   - answer when development needs something it cannot get itself, such as a value from a registry: tfy publishes the work and stops before the review;
    - merge once the review approves.
 
 To try the whole pipeline without spending tokens or touching GitHub, run `make demo`. It serves on port 7430 against fake `claude`, `codex` and `gh` and a local "GitHub". Link `acme/app` to a project to start.

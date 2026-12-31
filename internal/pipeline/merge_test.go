@@ -397,3 +397,36 @@ func TestMergeRunResumesMidGitMerge(t *testing.T) {
 		t.Errorf("resumed merge run must carry on the limited session: %+v", runs)
 	}
 }
+
+// A person may have the change reviewed without giving what development
+// asked for. The merge run's own update then doesn't stop for it again.
+func TestReviewAnywaySettlesWhatDevelopmentNeeded(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.addRemote("acme/api")
+	pr := h.project()
+	if _, err := h.p.LinkRepo(ctx, pr.ID, "acme/api"); err != nil {
+		t.Fatal(err)
+	}
+	h.setControl("plan.json", `{"summary": "Add the marker to the api, then use it in the app.", "target_repos": ["api", "app"],
+		"acceptance_criteria": [{"id": "AC-1", "text": "the api has the marker"}], "new_dependencies": []}`)
+	h.setControl("needs", "The image digest.")
+	u := h.waitNeedsInput(h.approvedUnit("Provisioned marker").ID)
+	if _, err := h.p.Act(ctx, u.ID, ActionRetry, ActionInput{}); err != nil {
+		t.Fatal(err)
+	}
+	u = h.waitStateFor(u.ID, domain.StateAwaitingMerge, mergeWait)
+	if n := len(h.runs(u.ID, "develop")); n != 1 {
+		t.Errorf("%d development runs, want only the first", n)
+	}
+
+	h.setControl("merges", `{"action": "merge", "repos": ["api"], "wait_for": "", "reason": "api goes first: app pins it."}
+{"action": "update", "repos": ["app"], "wait_for": "", "reason": "Pin acme/api to the commit it merged as."}`)
+	if _, err := h.p.Act(ctx, u.ID, ActionMerge, ActionInput{}); err != nil {
+		t.Fatal(err)
+	}
+	u = h.waitStateFor(u.ID, domain.StateDone, mergeWait)
+	if n := len(h.runs(u.ID, "review")); n != 2 {
+		t.Errorf("%d reviews, want the change's and the update's", n)
+	}
+}
