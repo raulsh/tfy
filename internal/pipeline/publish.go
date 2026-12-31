@@ -91,8 +91,18 @@ func (p *Pipeline) publish(ctx context.Context, job db.Job, u db.Unit) error {
 		p.changed("unit", u.ID)
 	}
 
+	// The merge run's updates are not the development run's work, so what
+	// that run needed is settled by then.
+	var needs []string
+	if !updating {
+		needs = pc.Report.needs()
+	}
 	if len(published) == 0 {
-		p.flag(ctx, u.ID, domain.AttentionNoChanges, "the development run committed nothing in the target repositories")
+		detail := "the development run committed nothing in the target repositories"
+		if len(needs) > 0 {
+			detail += "; it needs:\n" + bullets(needs)
+		}
+		p.flag(ctx, u.ID, domain.AttentionNoChanges, detail)
 		return &stopError{fmt.Errorf("nothing to publish")}
 	}
 	if siblings := p.prSiblings(ctx, u); len(siblings) > 1 {
@@ -107,8 +117,18 @@ func (p *Pipeline) publish(ctx context.Context, job db.Job, u db.Unit) error {
 	if u, err = p.transition(ctx, u, domain.StateReviewing, "system", fmt.Sprintf("%d pull request(s) open", len(published))); err != nil {
 		return err
 	}
+	if len(needs) > 0 {
+		// A review could only send this back for what the run already said
+		// it cannot do. The commits are published first: CI on them may
+		// hold the answer.
+		p.flag(ctx, u.ID, domain.AttentionNeedsInput, "the change is published, but development needs this from you before the review:\n"+bullets(needs))
+		return nil
+	}
 	return p.enqueue(ctx, JobReview, u, nil)
 }
+
+// bullets lists items one per line.
+func bullets(items []string) string { return "- " + strings.Join(items, "\n- ") }
 
 // branchBase is where a branch's own commits start: the default branch as
 // the development run last had it (base/<default>), which GitHub compares a
@@ -376,7 +396,9 @@ func prBody(u db.Unit, ur db.ListUnitReposRow, pc prContext, written string, sib
 // developOutput is the development run's structured output.
 type developOutput struct {
 	Summary string `json:"summary"`
-	Repos   []struct {
+	// Needs is what the run could not get itself and a person must give.
+	Needs []string `json:"needs"`
+	Repos []struct {
 		Repo        string `json:"repo"`
 		Changed     bool   `json:"changed"`
 		TestsRun    bool   `json:"tests_run"`
@@ -392,6 +414,17 @@ func (p *Pipeline) developReport(ctx context.Context, u db.Unit) developOutput {
 	var out developOutput
 	if run, err := p.Store.Q.LastSessionRun(ctx, db.LastSessionRunParams{UnitID: store.NullString(u.ID), Kind: "develop"}); err == nil {
 		_ = json.Unmarshal([]byte(run.Result), &out)
+	}
+	return out
+}
+
+// needs are the items the run needs from a person, without blank ones.
+func (o developOutput) needs() []string {
+	var out []string
+	for _, n := range o.Needs {
+		if n = strings.TrimSpace(n); n != "" {
+			out = append(out, n)
+		}
 	}
 	return out
 }

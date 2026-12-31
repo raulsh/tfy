@@ -61,6 +61,7 @@ tfy serve --open # prints a link with a token, and opens it
 3. At each gate, decide:
    - mark the requirement ready;
    - approve the spec;
+   - answer when development needs something it cannot get itself, such as a value from a registry: tfy publishes the work and stops before the review;
    - merge once the review approves.
 
 To try the whole pipeline without spending tokens or touching GitHub, run `make demo`. It serves on port 7430 against fake `claude`, `codex` and `gh` and a local "GitHub". Link `acme/app` to a project to start.
@@ -112,7 +113,7 @@ The whole change is developed and reviewed at once, as usual. Where one reposito
 - **merge** some pull requests together: all of them at once when nothing needs an order;
 - **update** open pull requests for what merged, such as moving a pin from a branch commit, which a squash merge leaves behind, to the merge commit or its tag. The run makes the change in the checkouts and tests it. tfy pushes it and reviews the update on its own, and a review that asks for changes goes back to the merge run;
 - **wait** until what merged is `released` (CI, deploys included, is green on its merge commits) or `tagged` (a tag contains them);
-- **stop** when it cannot go on safely, and hand the unit back to you.
+- **stop** when it cannot go on safely, and hand the unit back to you. When it stopped for something only you can check or decide, answer in the note when you click **Merge** again.
 
 tfy carries out each decision and tells the run what happened, until everything is merged. The run can change checkouts as a development run can, but it can neither merge nor push: tfy does both, with the same checks as always. The Merge card on the Execution tab lists its decisions. Release notes and the retrospective come once everything is merged.
 

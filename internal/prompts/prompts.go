@@ -163,6 +163,9 @@ type Develop struct {
 	// RequestedBy names the person who asked for the changes in Findings,
 	// when it was not the reviewer.
 	RequestedBy string
+	// Needs are what the last run said it needed from a person; Findings
+	// then holds their answer.
+	Needs []string
 }
 
 // ReviewDiff is one repository's change under review.
@@ -205,6 +208,9 @@ type Merge struct {
 	Label       string
 	Title       string
 	MergeMethod string
+	// Note is what the person who asked for the merge said about it, such as
+	// the outcome of a check that stopped an earlier merge run.
+	Note string
 	// Open and Merged describe the pull requests, one line each.
 	Open   []string
 	Merged []string

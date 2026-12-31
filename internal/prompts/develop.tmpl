@@ -1,5 +1,21 @@
 {{if .Findings -}}
-{{if .RequestedBy -}}
+{{if .Needs -}}
+# Finish {{.Label}}: {{.Title}}
+
+Your last run said it needed this from a person before the change could be finished:
+
+<needs>
+{{range .Needs}}- {{trim .}}
+{{end}}</needs>
+
+{{.RequestedBy}} answered:
+
+<answer>
+{{trim .Findings}}
+</answer>
+
+Finish the change with that answer. Where it tells you to go without something, do the closest correct thing, say so in your summary, and do not ask for it again.
+{{- else if .RequestedBy -}}
 # Make the changes {{.RequestedBy}} asked for in {{.Label}}: {{.Title}}
 
 {{.RequestedBy}} reviewed the pull requests and asked for these changes. They decide what the change should be: make them, even where they go beyond docs/spec.md, and say so in your summary.
@@ -43,6 +59,8 @@ Rules:
 - The project's repositories are available as dependencies at any commit their checkouts in this workspace hold, this unit's branches included: git URLs of github.com/<owner>/<repo> for them resolve to these checkouts, so `go get github.com/<owner>/<repo>@<commit>`, or an npm or pip git dependency, works without credentials. Never commit a replace directive, a go.work, or a path to a local checkout.
 {{- end}}
 
-Finish with the structured output: a summary of what you changed and why, and for each repository whether it changed, whether tests ran, and whether they passed. For each repository that changed, also write its pull request:
+Finish with the structured output: a summary of what you changed and why, what you still need from a person, and for each repository whether it changed, whether tests ran, and whether they passed. For each repository that changed, also write its pull request:
 - pr_title: in the form the repository's conventions ask for (for example a Conventional Commits subject); otherwise short and imperative, at most 72 characters.
 - pr_body: markdown, following the repository's pull request template if it has one (.github/pull_request_template.md, .github/PULL_REQUEST_TEMPLATE.md or docs/pull_request_template.md) and its conventions; otherwise say what changed, why, and how it was tested. Either way, let a reviewer see how each acceptance criterion is met.
+
+needs: usually an empty list. Fill it only when the change itself cannot be finished without something you tried to get and could not, because this workspace does not allow it, such as a value from a registry, a CI log or a service you cannot reach. tfy still publishes your commits, then stops before the review and asks a person for each item. In one or two sentences each, say exactly what is missing, the file it goes in, and how to get it (a command or a page), and never ask for a secret. These are not needs: tests or checks you could not run (say so in the notes), checks meant for the rollout, pull requests to merge or pins to move (tfy does both), and choices you can make with a reasonable assumption.

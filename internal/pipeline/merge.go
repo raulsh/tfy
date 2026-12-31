@@ -58,9 +58,11 @@ type MergeDecision struct {
 
 // mergePayload is a merge job's input: a decision still to carry out, or,
 // for the next decision, what happened and the findings on the run's update,
-// from the review or from RequestedBy.
+// from the review or from RequestedBy. Note is what the person who asked for
+// the merge said about it.
 type mergePayload struct {
 	Decision    *MergeDecision `json:"decision,omitempty"`
+	Note        string         `json:"note,omitempty"`
 	Notes       []string       `json:"notes,omitempty"`
 	Findings    string         `json:"findings,omitempty"`
 	RequestedBy string         `json:"requested_by,omitempty"`
@@ -78,6 +80,7 @@ func (p *Pipeline) merge(ctx context.Context, job db.Job, u db.Unit) error {
 	settings := domain.ParseProjectSettings(project.Settings)
 	d, carried := payload.Decision, payload.Decision != nil
 	next := mergePayload{
+		Note:        payload.Note,
 		Notes:       payload.Notes,
 		Findings:    payload.Findings,
 		RequestedBy: payload.RequestedBy,
@@ -142,9 +145,9 @@ func (p *Pipeline) merge(ctx context.Context, job db.Job, u db.Unit) error {
 			return err
 		}
 		if o.wait != "" {
-			return p.later(ctx, job, u, d, carried, o.after, o.wait)
+			return p.later(ctx, job, u, d, payload.Note, carried, o.after, o.wait)
 		}
-		next, d = mergePayload{Notes: o.notes}, nil
+		next, d = mergePayload{Note: payload.Note, Notes: o.notes}, nil
 	}
 }
 
@@ -179,7 +182,7 @@ func (p *Pipeline) decideMerge(ctx context.Context, u db.Unit, urs []db.ListUnit
 		}
 	}
 
-	data := prompts.Merge{Label: domain.Label(u.Seq), Title: u.Title, MergeMethod: settings.MergeMethod, Notes: in.Notes, Findings: in.Findings, RequestedBy: in.RequestedBy}
+	data := prompts.Merge{Label: domain.Label(u.Seq), Title: u.Title, MergeMethod: settings.MergeMethod, Note: in.Note, Notes: in.Notes, Findings: in.Findings, RequestedBy: in.RequestedBy}
 	for _, ur := range targets {
 		switch {
 		case ur.PrNumber == 0:
@@ -431,10 +434,10 @@ func (p *Pipeline) carryWait(ctx context.Context, u db.Unit, d *MergeDecision, t
 // later carries a decision out once what it waits for is there. A job that
 // came with the decision polls again; otherwise a new job takes it over,
 // which counts its own attempts.
-func (p *Pipeline) later(ctx context.Context, job db.Job, u db.Unit, d *MergeDecision, carried bool, after time.Duration, what string) error {
+func (p *Pipeline) later(ctx context.Context, job db.Job, u db.Unit, d *MergeDecision, note string, carried bool, after time.Duration, what string) error {
 	if !carried {
 		_, err := p.Jobs.Enqueue(ctx, jobs.EnqueueOpts{
-			Kind: JobMerge, UnitID: u.ID, ProjectID: u.ProjectID, Payload: mergePayload{Decision: d},
+			Kind: JobMerge, UnitID: u.ID, ProjectID: u.ProjectID, Payload: mergePayload{Decision: d, Note: note},
 			DedupeKey: "unit:" + u.ID, After: after,
 		})
 		return err

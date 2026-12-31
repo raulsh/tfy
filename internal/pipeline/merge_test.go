@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -214,6 +215,71 @@ func TestMergeRunWaitsForCI(t *testing.T) {
 	}
 }
 
+// GitHub runs Dependabot and the dependency graph on the default branch's
+// latest commit, which is often the merge commit. They say nothing about the
+// merged code, so one that fails must not stop the merge.
+func TestMergeRunIgnoresDependabotRuns(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	u := h.twoRepoUnit()
+	h.setControl("merges", `{"action": "merge", "repos": ["api"], "wait_for": "", "reason": "api first."}
+{"action": "wait", "repos": ["api"], "wait_for": "released", "reason": "app needs the api deployed."}
+{"action": "merge", "repos": ["app"], "wait_for": "", "reason": "The api is deployed."}`)
+	h.setControl("runs.json", `[
+{"databaseId": 3, "name": "go_modules in /. for github.com/acme/dep - Update #1", "workflowName": "Dependabot Updates", "event": "dynamic", "status": "completed", "conclusion": "failure", "url": "https://ci/3"},
+{"databaseId": 2, "name": "Graph Update: go_modules in /. #2", "workflowName": "Dependency Graph", "event": "dynamic", "status": "in_progress", "conclusion": "", "url": "https://ci/2"},
+{"databaseId": 1, "name": "deploy", "workflowName": "deploy", "event": "push", "status": "completed", "conclusion": "success", "url": "https://ci/1"}]`)
+	if _, err := h.p.Act(ctx, u.ID, ActionMerge, ActionInput{}); err != nil {
+		t.Fatal(err)
+	}
+	u = h.waitStateFor(u.ID, domain.StateDone, mergeWait)
+	urs, err := h.st.Q.ListUnitRepos(ctx, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ur := range urs {
+		if ur.PrNumber != 0 && (ur.ReleaseState != ReleaseSuccess || strings.Contains(ur.ReleaseRuns, "Dependabot")) {
+			t.Errorf("%s: release state %q from %s, want only the repository's own CI", ur.FullName, ur.ReleaseState, ur.ReleaseRuns)
+		}
+	}
+}
+
+// A merge run that stopped for something only a person can check hears their
+// answer when they merge again; the run is a new session and would otherwise
+// stop for the same reason every time.
+func TestMergeRunHearsThePerson(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	u := h.approvedUnit("Report degraded health")
+	u = h.waitState(u.ID, domain.StateAwaitingMerge)
+	h.setControl("merges", `{"action": "blocked", "repos": [], "wait_for": "", "reason": "A person must check the quota first."}
+{"action": "merge", "repos": ["app"], "wait_for": "", "reason": "The quota is checked."}`)
+	if _, err := h.p.Act(ctx, u.ID, ActionMerge, ActionInput{}); err != nil {
+		t.Fatal(err)
+	}
+	u = h.waitStateFor(u.ID, domain.StateAwaitingMerge, mergeWait)
+	if u.Attention != string(domain.AttentionMergeBlocked) {
+		t.Fatalf("attention = %s: %s", u.Attention, u.AttentionDetail)
+	}
+
+	const note = "Checked: 2 of 100 rules in use."
+	if _, err := h.p.Act(ctx, u.ID, ActionMerge, ActionInput{Feedback: "  " + note + "\n"}); err != nil {
+		t.Fatal(err)
+	}
+	u = h.waitStateFor(u.ID, domain.StateDone, mergeWait)
+	prompts := h.mergePrompts()
+	if len(prompts) != 2 || strings.Contains(prompts[0], "<note>") || !strings.Contains(prompts[1], "<note>\n"+note+"\n</note>") {
+		t.Fatalf("only the second merge run has a note to hear (%d runs):\n%s", len(prompts), strings.Join(prompts, "\n----\n"))
+	}
+	acts, err := h.st.Q.ListUnitActivity(ctx, db.ListUnitActivityParams{UnitID: store.NullString(u.ID), Lim: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(acts, func(a db.Activity) bool { return a.Kind == "feedback" && a.Message == note }) {
+		t.Error("the note must be on the unit's record")
+	}
+}
+
 // What keeps a pull request from merging, such as a conflict, goes back to
 // the merge run, which may resolve it or stop; nothing merges meanwhile.
 func TestMergeRunHearsWhyNothingMerged(t *testing.T) {
@@ -366,5 +432,38 @@ func TestMergeRunResumesMidGitMerge(t *testing.T) {
 	runs := h.mergeRuns(u.ID)
 	if len(runs) < 2 || runs[1].ParentRunID != runs[0].ID {
 		t.Errorf("resumed merge run must carry on the limited session: %+v", runs)
+	}
+}
+
+// A person may have the change reviewed without giving what development
+// asked for. The merge run's own update then doesn't stop for it again.
+func TestReviewAnywaySettlesWhatDevelopmentNeeded(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.addRemote("acme/api")
+	pr := h.project()
+	if _, err := h.p.LinkRepo(ctx, pr.ID, "acme/api"); err != nil {
+		t.Fatal(err)
+	}
+	h.setControl("plan.json", `{"summary": "Add the marker to the api, then use it in the app.", "target_repos": ["api", "app"],
+		"acceptance_criteria": [{"id": "AC-1", "text": "the api has the marker"}], "new_dependencies": []}`)
+	h.setControl("needs", "The image digest.")
+	u := h.waitNeedsInput(h.approvedUnit("Provisioned marker").ID)
+	if _, err := h.p.Act(ctx, u.ID, ActionRetry, ActionInput{}); err != nil {
+		t.Fatal(err)
+	}
+	u = h.waitStateFor(u.ID, domain.StateAwaitingMerge, mergeWait)
+	if n := len(h.runs(u.ID, "develop")); n != 1 {
+		t.Errorf("%d development runs, want only the first", n)
+	}
+
+	h.setControl("merges", `{"action": "merge", "repos": ["api"], "wait_for": "", "reason": "api goes first: app pins it."}
+{"action": "update", "repos": ["app"], "wait_for": "", "reason": "Pin acme/api to the commit it merged as."}`)
+	if _, err := h.p.Act(ctx, u.ID, ActionMerge, ActionInput{}); err != nil {
+		t.Fatal(err)
+	}
+	u = h.waitStateFor(u.ID, domain.StateDone, mergeWait)
+	if n := len(h.runs(u.ID, "review")); n != 2 {
+		t.Errorf("%d reviews, want the change's and the update's", n)
 	}
 }

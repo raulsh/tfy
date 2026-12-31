@@ -62,6 +62,11 @@ func TestRevisionVariants(t *testing.T) {
 	if !strings.HasPrefix(text, "# Make the changes ana asked for in U-1") || strings.Contains(text, "A reviewer compared") || strings.Contains(text, "\n\n\n") {
 		t.Errorf("requested changes prompt:\n%s", text)
 	}
+	text, _, _ = Render("develop", Develop{Label: "U-1", Title: "Pin", Branch: "b", Findings: "sha256:abc", RequestedBy: "ana", Needs: []string{"the digest", "the build"}})
+	if !strings.HasPrefix(text, "# Finish U-1: Pin") || !strings.Contains(text, "<needs>\n- the digest\n- the build\n</needs>") || !strings.Contains(text, "ana answered:") ||
+		strings.Contains(text, "asked for in") || strings.Contains(text, "\n\n\n") {
+		t.Errorf("answered needs prompt:\n%s", text)
+	}
 }
 
 // A resumed merge run hears what happened, and the review's findings on its

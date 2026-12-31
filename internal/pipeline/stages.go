@@ -31,7 +31,10 @@ type developPayload struct {
 	// RequestedBy names the person who asked for the changes in Findings,
 	// when it was not the review run.
 	RequestedBy string `json:"requested_by,omitempty"`
-	Retry       bool   `json:"retry,omitempty"`
+	// Needs are what the last run asked a person for, when Findings holds
+	// the answer.
+	Needs []string `json:"needs,omitempty"`
+	Retry bool     `json:"retry,omitempty"`
 }
 
 // defineMeta is the define run's structured output.
@@ -284,6 +287,7 @@ func (p *Pipeline) develop(ctx context.Context, job db.Job, u db.Unit) error {
 		Issues:          promptIssues(p.unitIssues(ctx, u, false)),
 		Findings:        payload.Findings,
 		RequestedBy:     payload.RequestedBy,
+		Needs:           payload.Needs,
 	}
 	req := runRequest{Unit: u, Kind: "develop", Schema: prompts.Schema("develop")}
 	for _, ur := range targets {
@@ -294,7 +298,7 @@ func (p *Pipeline) develop(ctx context.Context, job db.Job, u db.Unit) error {
 			req.Resume = &prev
 		}
 		initial := data
-		initial.Findings = ""
+		initial.Findings, initial.Needs = "", nil
 		if req.Background, _, err = prompts.Render("develop", initial); err != nil {
 			return err
 		}

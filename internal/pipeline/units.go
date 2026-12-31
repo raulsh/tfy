@@ -401,6 +401,10 @@ func (p *Pipeline) Act(ctx context.Context, unitID, action string, in ActionInpu
 		return u, nil
 
 	case ActionApproveSpec:
+		// Work on a spec sent back from review gets its own count of review rounds.
+		if err := p.Store.Q.SetUnitReviewIteration(ctx, db.SetUnitReviewIterationParams{ReviewIteration: 0, Now: store.Now(), ID: u.ID}); err != nil {
+			return u, err
+		}
 		if u, err = p.transition(ctx, u, domain.StateDeveloping, actor, "specification approved"); err != nil {
 			return u, err
 		}
@@ -461,7 +465,11 @@ func (p *Pipeline) Act(ctx context.Context, unitID, action string, in ActionInpu
 		if u, err = p.transition(ctx, u, domain.StateMerging, actor, why); err != nil {
 			return u, err
 		}
-		return u, p.enqueue(ctx, JobMerge, u, mergePayload{})
+		note := strings.TrimSpace(in.Feedback)
+		if note != "" {
+			p.activity(ctx, u.ID, actor, "feedback", note, nil)
+		}
+		return u, p.enqueue(ctx, JobMerge, u, mergePayload{Note: note})
 
 	case ActionRereview:
 		if u, err = p.transition(ctx, u, domain.StateReviewing, actor, "review requested"); err != nil {

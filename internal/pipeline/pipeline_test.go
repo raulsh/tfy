@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -336,7 +337,14 @@ func fakeAgent() int {
 		if repos == nil {
 			repos = []any{}
 		}
-		out = map[string]any{"summary": "done", "repos": repos}
+		dev := map[string]any{"summary": "done", "repos": repos}
+		// $FAKE_CONTROL/needs lists what the next development run says it
+		// needs from a person, once.
+		needs := filepath.Join(os.Getenv("FAKE_CONTROL"), "needs")
+		if b, err := os.ReadFile(needs); err == nil && os.Remove(needs) == nil {
+			dev["needs"] = strings.Split(string(b), "\n")
+		}
+		out = dev
 	case strings.Contains(string(prompt), "Reply with the single word ok."):
 		// An account test.
 	default:
@@ -1327,6 +1335,100 @@ func TestReviewBlockedAfterMaxRounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	u = h.waitState(u.ID, domain.StateAwaitingMerge)
+}
+
+// waitNeedsInput waits for development to stop for a person.
+func (h *harness) waitNeedsInput(id string) db.Unit {
+	h.t.Helper()
+	var u db.Unit
+	h.waitIdle("development to ask for input", func() bool {
+		u, _ = h.st.Q.GetUnit(context.Background(), id)
+		return u.Attention == string(domain.AttentionNeedsInput) && !h.p.Busy(context.Background(), id)
+	})
+	return u
+}
+
+// Development that says it cannot get something publishes its work and asks
+// for it before a review is paid for. The answer finishes the same session.
+func TestDevelopmentAsksForWhatItNeeds(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.setControl("needs", "The image digest for deploy.yaml: docker pull prints it.\n  \nThe CI job's build number.")
+	u := h.approvedUnit("Pin the image")
+	u = h.waitNeedsInput(u.ID)
+
+	if u.State != string(domain.StateReviewing) || !strings.Contains(u.AttentionDetail, "- The image digest for deploy.yaml: docker pull prints it.\n- The CI job's build number.") {
+		t.Fatalf("unit %s: %q", u.State, u.AttentionDetail)
+	}
+	if n := len(loadPRs("acme/app")); n != 1 {
+		t.Errorf("%d pull requests, want the work published", n)
+	}
+	if rs := h.runs(u.ID, "review"); len(rs) != 0 {
+		t.Errorf("%d review runs before the answer", len(rs))
+	}
+	actions := AvailableActions(u, false)
+	if !contains(actions, ActionIterate) || !contains(actions, ActionRetry) || contains(actions, ActionOverride) {
+		t.Errorf("a person can answer or review anyway, not approve unreviewed work; got %v", actions)
+	}
+	var invalid *InvalidError
+	if _, err := h.p.Act(ctx, u.ID, ActionIterate, ActionInput{Feedback: "  "}); !errors.As(err, &invalid) {
+		t.Errorf("an empty answer gave %v", err)
+	}
+
+	if _, err := h.p.Act(ctx, u.ID, ActionIterate, ActionInput{Feedback: "It is sha256:abc, build 7.", Actor: "ana"}); err != nil {
+		t.Fatal(err)
+	}
+	u = h.waitState(u.ID, domain.StateAwaitingMerge)
+	if u.ReviewIteration != 0 {
+		t.Errorf("review iteration = %d: an answer is not a review round", u.ReviewIteration)
+	}
+	if rs := h.runs(u.ID, "develop"); len(rs) != 2 || rs[1].ParentRunID != rs[0].ID {
+		t.Errorf("the answer must resume the run that asked: %+v", rs)
+	}
+	dev := h.read(filepath.Join(h.control, "prompt-develop.txt"))
+	if !strings.HasPrefix(dev, "# Finish U-") || !strings.Contains(dev, "- The image digest for deploy.yaml") || !strings.Contains(dev, "ana answered:") || !strings.Contains(dev, "sha256:abc, build 7.") {
+		t.Errorf("develop prompt with the answer:\n%s", dev)
+	}
+	review := h.read(filepath.Join(h.control, "prompt-review.txt"))
+	if !strings.Contains(review, `<request by="ana">`) || !strings.Contains(review, "The image digest for deploy.yaml") || !strings.Contains(review, "sha256:abc") {
+		t.Errorf("the reviewer must know the answer and what it is about:\n%s", review)
+	}
+	if strings.Contains(review, "earlier rounds asked for changes") {
+		t.Error("no earlier review asked for changes")
+	}
+}
+
+func TestRevisedSpecGetsItsOwnReviewRounds(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	pr := h.project()
+	settings := domain.DefaultProjectSettings()
+	settings.MaxReviewIterations = 1
+	if _, err := h.p.UpdateProject(ctx, pr.ID, ProjectInput{Name: pr.Name, Settings: &settings}); err != nil {
+		t.Fatal(err)
+	}
+	h.verdicts("request_changes", "request_changes", "request_changes", "approve")
+	u := h.approvedUnit("x")
+	h.waitIdle("review blocked", func() bool {
+		u, _ = h.st.Q.GetUnit(ctx, u.ID)
+		return u.Attention == string(domain.AttentionReviewBlocked) && !h.p.Busy(ctx, u.ID)
+	})
+	if _, err := h.p.Act(ctx, u.ID, ActionReviseSpec, ActionInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.p.SaveDocument(ctx, u.ID, DocSpec, "# Spec\n\nAnother design.\n\n## Acceptance criteria\n- AC-1: returns degraded\n", "dev"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.p.Act(ctx, u.ID, ActionApproveSpec, ActionInput{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The first review of the new work asks for changes, and the automatic
+	// round that answers it still runs.
+	u = h.waitState(u.ID, domain.StateAwaitingMerge)
+	if u.ReviewIteration != 1 {
+		t.Errorf("review iteration = %d, want 1: the revised spec's own round", u.ReviewIteration)
+	}
 }
 
 func TestHeadChangedNeedsAnotherReview(t *testing.T) {

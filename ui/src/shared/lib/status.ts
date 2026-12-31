@@ -111,6 +111,7 @@ export const attentionLabel: Record<string, string> = {
 	no_changes: "No changes",
 	conflict: "Conflict",
 	review_blocked: "Review blocked",
+	needs_input: "Needs your input",
 	pr_closed: "PR closed",
 	head_changed: "Head changed",
 	partially_merged: "Partially merged",

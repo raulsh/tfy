@@ -256,9 +256,17 @@ func (p *Pipeline) sendBack(ctx context.Context, u db.Unit, findings, requestedB
 // requestChanges sends the work back with what a person asks for, after a
 // review approved it or while a review is not running. A blocked review's
 // findings go back too. The person's request is kept as a review of its
-// own: later reviews treat it as part of what was asked.
+// own: later reviews treat it as part of what was asked. When development
+// stopped for something it needs, the feedback is the answer to that.
 func (p *Pipeline) requestChanges(ctx context.Context, u db.Unit, feedback, actor string) error {
 	blocked := u.Attention == string(domain.AttentionReviewBlocked)
+	var needs []string
+	if u.Attention == string(domain.AttentionNeedsInput) {
+		needs = p.developReport(ctx, u).needs()
+	}
+	if feedback == "" && len(needs) > 0 {
+		return &InvalidError{Msg: "answer what development needs, or retry to review the change as it is"}
+	}
 	if feedback == "" && !blocked {
 		return &InvalidError{Msg: "say what should change"}
 	}
@@ -269,9 +277,14 @@ func (p *Pipeline) requestChanges(ctx context.Context, u db.Unit, feedback, acto
 		if err != nil {
 			return err
 		}
+		request := feedback
+		if len(needs) > 0 {
+			// On its own the answer may not say what it is about.
+			request = "Development needed:\n" + bullets(needs) + "\n\nAnswer:\n" + feedback
+		}
 		req := ReviewMeta{
-			Verdict: "request_changes", Decision: "request_changes", By: actor, Summary: feedback, Round: max(last.Round, 1),
-			Findings: []Finding{{Severity: "major", Repo: "all", Message: feedback}}, Reviewed: map[string]string{},
+			Verdict: "request_changes", Decision: "request_changes", By: actor, Summary: request, Round: max(last.Round, 1),
+			Findings: []Finding{{Severity: "major", Repo: "all", Message: request}}, Reviewed: map[string]string{},
 		}
 		for _, ur := range targetsOf(urs) {
 			if ur.PrNumber > 0 && !merged(ur) {
@@ -282,6 +295,14 @@ func (p *Pipeline) requestChanges(ctx context.Context, u db.Unit, feedback, acto
 		if _, err := p.saveDoc(ctx, u, DocReview, renderReview(req), string(raw), actor, ""); err != nil {
 			return err
 		}
+	}
+	if len(needs) > 0 {
+		// No review ran, so this is not one of the review's rounds.
+		u, err := p.transition(ctx, u, domain.StateDeveloping, actor, actor+" answered what development needed")
+		if err != nil {
+			return err
+		}
+		return p.enqueue(ctx, JobDevelop, u, developPayload{Findings: feedback, RequestedBy: actor, Needs: needs})
 	}
 	if !blocked {
 		return p.sendBack(ctx, u, feedback, actor, actor, actor+" requested changes")

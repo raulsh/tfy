@@ -139,6 +139,7 @@ const (
 	AttentionNoChanges       Attention = "no_changes"
 	AttentionConflict        Attention = "conflict"
 	AttentionReviewBlocked   Attention = "review_blocked"
+	AttentionNeedsInput      Attention = "needs_input" // development needs something only a person can get
 	AttentionPRClosed        Attention = "pr_closed"
 	AttentionHeadChanged     Attention = "head_changed"
 	AttentionPartiallyMerged Attention = "partially_merged"
